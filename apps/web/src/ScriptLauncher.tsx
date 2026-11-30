@@ -43,6 +43,7 @@ import { ExecutionRecord } from './ExecutionRecord';
 import { ExecutionLog, ExecutionMessage } from './ExecutionMessage';
 import { useBinaryReadTracker } from './RecordBinaryInput';
 import { ExecutionHeader } from './ExecutionHeader';
+import { ExecutionHeaderTree } from './ExecutionHeaderTree';
 import { ExecutionHeaderRead } from './ExecutionHeaderRead';
 import { ReferencePicker } from './ReferencePicker';
 import { ExecutionCheckList } from './ExecutionCheckList';
@@ -1696,6 +1697,14 @@ export function ScriptLauncher({
       {pending?.dialog.kind === 'unloaded-after-catch' && (
         <Modal title={pending.dialog.title} busy={busy} onClose={() => reply(true)}>
           <Notice>{pending.dialog.diagnostic}</Notice>
+          {(error || pending.dialog.message) && <Notice>{error || pending.dialog.message}</Notice>}
+          {pending.dialog.tree && (
+            <ExecutionHeaderTree
+              tree={pending.dialog.tree}
+              busy={busy}
+              navigate={(action, source) => reply(false, undefined, action, source)}
+            />
+          )}
           <div className="modal-actions">
             {pending.dialog.buttons.map((button) => (
               <button
@@ -1731,6 +1740,7 @@ export function ScriptLauncher({
               });
           }}
           onTab={(tab) => reply(false, undefined, 'headerTab', tab)}
+          onTree={(action, source) => reply(false, undefined, action, source)}
           onButton={(button) => reply(false, undefined, 'headerButton', button)}
           onRow={(row) =>
             void act('/runs/' + state!.id + '/reply', 'POST', {

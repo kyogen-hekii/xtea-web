@@ -44,13 +44,14 @@ export function ScreenTable({
   );
 }
 
-/** A definition-only structure region. Runtime traversal belongs to R19; never fake records. */
+/** Shared structure placement; the editor shows a static sample, the runtime supplies real nodes. */
 export function ScreenStructure({
   document,
   fn,
   enabled = true,
   preview = false,
   onNavigate,
+  navigation,
   children,
 }: {
   document: ModelDocument;
@@ -58,6 +59,7 @@ export function ScreenStructure({
   enabled?: boolean;
   preview?: boolean;
   onNavigate?: (path: string) => void;
+  navigation?: ReactNode;
   children: ReactNode;
 }) {
   const layout = screenStructureLayout(document, fn);
@@ -75,11 +77,7 @@ export function ScreenStructure({
             構成定義へ
           </button>
         )}
-        <p>
-          {preview
-            ? '配置見本（実データではありません）'
-            : '構成データの展開・逆展開・選択は未実装です（R19）。'}
-        </p>
+        {navigation ?? (preview ? <p>配置見本（実データではありません）</p> : null)}
         {preview && (
           <ul aria-label="構成ノード見本">
             <li>
@@ -91,15 +89,19 @@ export function ScreenStructure({
             </li>
           </ul>
         )}
-        <small>
-          {layout.table} / {layout.upper.join(';')} → {layout.child.join(';')}
-        </small>
-        {layout.orderBy && <p>一覧順: {layout.orderBy}（未評価）</p>}
-        {(layout.defaultIcon || layout.iconField || layout.icons) && (
-          <p>
-            画像条件（未取得）: {layout.defaultIcon} / {layout.iconField} / {layout.iconValues} /{' '}
-            {layout.icons}
-          </p>
+        {preview && (
+          <>
+            <small>
+              {layout.table} / {layout.upper.join(';')} → {layout.child.join(';')}
+            </small>
+            {layout.orderBy && <p>一覧順: {layout.orderBy}（未評価）</p>}
+            {(layout.defaultIcon || layout.iconField || layout.icons) && (
+              <p>
+                画像条件（未取得）: {layout.defaultIcon} / {layout.iconField} / {layout.iconValues}{' '}
+                / {layout.icons}
+              </p>
+            )}
+          </>
         )}
       </aside>
       <div className="screen-structure-content">{children}</div>

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
   batchButtons,
+  isHeaderTreeAction,
   filterInitialValue,
   listButtons,
   optionTokens,
@@ -597,6 +598,7 @@ export class WorkspaceExecution {
             )
               return admit(reply);
             if (dialog.kind === 'header' || dialog.kind === 'unloaded-after-catch') {
+              if (isHeaderTreeAction(reply.action)) return admit(reply);
               if (
                 reply.action === 'headerTab' &&
                 dialog.kind === 'header' &&
@@ -640,7 +642,7 @@ export class WorkspaceExecution {
               )
                 return admit(reply);
             }
-            return unavailable(); // Unloaded supports only EXIT or cancel.
+            return unavailable(); // Unloaded also permits navigation to an offered tree node.
           }),
         batch: {
           presentMain: true,

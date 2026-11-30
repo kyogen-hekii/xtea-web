@@ -141,6 +141,48 @@ test('XF100 read blocks advance by source rows even when evaluated conditions di
   expect(second.records).toHaveLength(0);
 });
 
+test('XF100 scans a physical definition order before applying a joined or virtual filter', () => {
+  const { store, id } = setup('PhysicalFirst', 31);
+  const application = store.application(id);
+  const document = application.definition.documents[0]!;
+  const fn = document.functions.find((item) => item.id.endsWith('_COMPUTED'))!;
+  fn.attributes.InitialReadCount = '1';
+  fn.attributes.OrderBy = 'SEQ(D);OWNER(A)';
+  store.saveApplication(id, 1, application.definition);
+  store.applyApplication(id, 2, document.id);
+  expect(store.applicationList(id, fn.id, {}).records.map(({ key }) => key)).toMatchObject([
+    { SEQ: '31', OWNER: 'A' },
+  ]);
+  const next = store.applicationList(id, fn.id, { offset: 1, more: true });
+  expect(next.records.map(({ key }) => key)).toMatchObject([{ SEQ: '31', OWNER: 'B' }]);
+  expect(next.readCount).toBe(1);
+  expect(store.applicationList(id, fn.id, { reverseOrder: true }).records).toEqual([]);
+});
+
+test('XF100 clicked-column sort breaks ties with the definition order', () => {
+  const { store, id } = setup('ClickedSort', 32);
+  const application = store.application(id);
+  const document = application.definition.documents[0]!;
+  const fn = document.functions.find((item) => item.id.endsWith('_COMPUTED'))!;
+  fn.attributes.OrderBy = 'SEQ(D);OWNER(A)';
+  store.saveApplication(id, 1, application.definition);
+  store.applyApplication(id, 2, document.id);
+  const page = store.applicationList(id, fn.id, {
+    readAll: true,
+    sort: 'ClickedSort_TASK.OWNER',
+    direction: 'asc',
+  });
+  expect(page.records.map(({ key }) => [key.OWNER, key.SEQ])).toEqual([
+    ['A', '32'],
+    ['A', '31'],
+    ['A', '30'],
+    ['B', '32'],
+    ['B', '31'],
+    ['B', '30'],
+  ]);
+  expect(page.total).toBe(6);
+});
+
 test('XF310 batch update still rejects more than 1000 rows independently of XF100 reads', () => {
   const { store, id } = setup('BATCHLIMIT', 1001);
   expect(() =>

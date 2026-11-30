@@ -199,6 +199,27 @@ export type HeaderReadDialog = ExecutionMessagePresentation & {
   nextRow: number;
   countUnit: number;
 };
+export type HeaderTreeDirection = 'forward' | 'reverse';
+export type HeaderTreeAction = 'headerTreeExpand' | 'headerTreeSelect' | 'headerTreeDirection';
+export function isHeaderTreeAction(action: string | undefined): action is HeaderTreeAction {
+  return (
+    action === 'headerTreeExpand' ||
+    action === 'headerTreeSelect' ||
+    action === 'headerTreeDirection'
+  );
+}
+export type HeaderTreeNode = {
+  id: string;
+  label: string;
+  status: 'available' | 'cycle' | 'missing';
+  children?: HeaderTreeNode[];
+};
+export type HeaderTreeView = {
+  direction: HeaderTreeDirection;
+  root?: HeaderTreeNode;
+  selected?: string;
+};
+
 export type HeaderDialog = ExecutionMessagePresentation & {
   kind: 'header';
   functionId: string;
@@ -207,6 +228,7 @@ export type HeaderDialog = ExecutionMessagePresentation & {
   options: string[];
   fields: ScriptDialogField[];
   header: AppRecord;
+  tree?: HeaderTreeView;
   tabs: { id: string; name: string; enabled: boolean }[];
   tab: string;
   /** Row double-click behavior of the current tab: return the row, call its function, or no selection. */
@@ -467,6 +489,9 @@ export const executionReplySchema = z
         'headerRows',
         'headerCheck',
         'headerLink',
+        'headerTreeExpand',
+        'headerTreeSelect',
+        'headerTreeDirection',
         'batchQuery',
         'batchSelect',
         'batchSort',

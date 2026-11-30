@@ -1088,7 +1088,7 @@ for (const mode of [
                 rebind({ ...keys, TENANT: null });
               });
             try {
-              await selectTreeNode.call(this, id);
+              return await selectTreeNode.call(this, id);
             } finally {
               inject.mockRestore();
             }
@@ -1209,7 +1209,9 @@ for (const mode of [
       expect(
         prepared.mock.calls.filter(
           ([sql]) =>
-            sql.includes(' FROM ' + physical(m.table.id) + ' AS ') && sql.endsWith(' LIMIT 2'),
+            // Composition probes select explicit columns, not a full record.
+            sql.startsWith('SELECT * FROM ' + physical(m.table.id) + ' AS ') &&
+            sql.endsWith(' LIMIT 2'),
         ),
       ).toHaveLength(reread ? 1 : 0);
       prepared.mockRestore();

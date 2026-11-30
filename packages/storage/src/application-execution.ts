@@ -11,6 +11,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { newAsyncContext, type QuickJSContext, type QuickJSHandle } from 'quickjs-emscripten';
 import {
   scriptDialogSchema,
+  isHeaderTreeAction,
   parseTimerOption,
   timerOptionProblem,
   nextTimerTarget,
@@ -4762,6 +4763,11 @@ export class BorrowedXf000Execution {
         if (input.stepId !== stepId) throw new StorageError('Stale XF300 header step.', 409);
         if (input.treeNode !== undefined && !tree?.some(({ id }) => id === input.treeNode))
           throw new StorageError('Stale XF300 tree node.', 409);
+        if (isHeaderTreeAction(input.action)) {
+          if (dialog.kind !== 'header' && dialog.kind !== 'unloaded-after-catch')
+            throw new StorageError('この画面では構成ツリーを操作できません。', 422);
+          header!.validateTreeAction(input.action, input.source);
+        }
         if (input.action === 'headerQuery' && input.query)
           header!.validateOfferedQuery(input.query);
         if (input.action === 'headerCheck') {
@@ -4978,8 +4984,9 @@ export class BorrowedXf000Execution {
           return await finish();
         }
         if (reply.treeNode !== undefined) {
-          await invocation.selectTreeNode(reply.treeNode);
-          message = '';
+          message = await invocation.selectTreeNode(reply.treeNode);
+        } else if (isHeaderTreeAction(reply.action)) {
+          message = await invocation.treeAction(reply.action, reply.source!);
         } else if (reply.action === 'headerTab') {
           await invocation.selectTab(reply.source!);
           message = '';
@@ -9107,7 +9114,9 @@ export class ScriptExecution {
         Object.assign(values, input.values);
       }
       if (dialog.kind === 'header') {
-        if (input.action === 'headerTab') this.headerFrame!.validateTab(input.source ?? '');
+        if (isHeaderTreeAction(input.action))
+          this.headerFrame!.validateTreeAction(input.action, input.source);
+        else if (input.action === 'headerTab') this.headerFrame!.validateTab(input.source ?? '');
         else if (input.action === 'headerButton') this.headerFrame!.button(input.source ?? '');
         else if (input.action === 'headerQuery' && input.query)
           this.headerFrame!.validateFilterQuery(input.query);
@@ -11481,6 +11490,7 @@ export class ScriptExecution {
           action === 'headerRows' ||
           action === 'headerCheck' ||
           action === 'headerLink' ||
+          isHeaderTreeAction(action) ||
           action === 'batchQuery' ||
           action === 'batchSelect' ||
           action === 'batchButton' ||
@@ -11894,6 +11904,10 @@ export class ScriptExecution {
         const reply = await this.dialog(frame.dialog(message));
         this.guard();
         if (reply.cancel) return finish(frame.result());
+        if (isHeaderTreeAction(reply.action)) {
+          message = await frame.treeAction(reply.action, reply.source!);
+          continue;
+        }
         if (reply.action === 'headerTab') {
           await frame.selectTab(reply.source!);
           message = '';

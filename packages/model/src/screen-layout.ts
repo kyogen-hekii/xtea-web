@@ -429,10 +429,6 @@ export function screenLayoutProblems(document: ModelDocument, fn: ModelFunction)
         'StructureNodeIcons',
         '構成ノードの画像は取得・評価しません。ファイル名と条件のみ配置見本で検査できます。',
       );
-    add(
-      'StructureTable',
-      '構成ツリーの実データ展開・逆展開・ノード選択はR19の実行API待ちです。配置は静的な見本です。',
-    );
   } else if (fn.attributes.StructureViewWidth || fn.attributes.StructureTable) {
     add('StructureViewWidth', '構成ツリーはXF300でのみ配置できます。');
   }

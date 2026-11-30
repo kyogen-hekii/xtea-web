@@ -5640,6 +5640,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/ExecutionHeaderTree.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Accessible Web rendering and navigation for retained XF300 composition offers."
+    },
     "apps/web/src/ExecutionInputDialog.css": {
       "classification": "ported",
       "originals": [
@@ -7594,6 +7599,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/application-header-tree.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Project-authored bounded Web implementation of XF300 composition and reverse traversal; no verbatim Java."
     },
     "packages/storage/src/application-map-environment.ts": {
       "classification": "ported",

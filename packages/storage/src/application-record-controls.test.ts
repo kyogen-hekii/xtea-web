@@ -721,6 +721,52 @@ test('Web-created tabs, record lists and control states survive tabs, check/inpu
   }
 });
 
+test('XF200 reference candidates and their blank row preserve a hidden dependency on a disabled tab', async () => {
+  const f = setup(
+    'DisabledListDependency',
+    (model) => {
+      model.form.fields.find((item) => item.source.endsWith('.CODE'))!.tab = 'extra';
+      model.table.scripts = [];
+    },
+    { CODE: '2' },
+  );
+  try {
+    let state = await f.start({ DISABLED_TAB_LIST: '2' });
+    const code = f.table.id + '.CODE';
+    expect(record(state).controls[code]).toMatchObject({
+      editable: false,
+      enabled: false,
+      visible: false,
+    });
+    expect(
+      record(state).recordLists!['Pick.LABEL']!.map(({ label, key }) => [label, key[code]]),
+    ).toEqual([
+      ['', '2'],
+      ['same', '2'],
+    ]);
+    expect(() =>
+      f.reply(state, {
+        action: 'recordList',
+        source: 'Pick.LABEL',
+        choice: 2,
+        values: { [f.table.id + '.TITLE']: 'forged' },
+      }),
+    ).toThrow('候補');
+    state = await f.reply(state, { action: 'recordList', source: 'Pick.LABEL', choice: 0 });
+    expect(record(state).values).toMatchObject({ [code]: '2', [f.table.id + '.TITLE']: 'before' });
+    await f.store.cancelExecution(f.id, state.id, 'owner');
+    state = await f.start();
+    expect(record(state).recordLists!['Pick.LABEL']!.map(({ key }) => key[code])).toEqual([
+      null,
+      '1',
+      '2',
+    ]);
+    await f.store.cancelExecution(f.id, state.id, 'owner');
+  } finally {
+    await f.store.closeExecutions();
+  }
+});
+
 function hiddenFunctionKeyListSetup(prefix: string) {
   return setup(
     prefix,
