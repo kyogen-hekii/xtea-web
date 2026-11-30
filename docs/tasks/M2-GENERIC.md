@@ -1,0 +1,34 @@
+# M2 genericity evidence — O01
+
+**Status:** The bounded third-application deliverable is implemented. O01 as a whole remains **partial**: this adds evidence for the shared editable/executable definition model, not genericity across every ledger capability or original Driver equivalence.
+
+## Implementation and source basis
+
+[`examples/stock-movements.json`](../../examples/stock-movements.json) is a standalone Web definition for four tables. A single-key movement has two detail tabs with differently named links and composite detail keys; item descriptions come from aliased catalogue references. All IDs, filters, scripts, quantity rules and layouts are content. No application-specific server or UI implementation is required. [`stock-movements.seed.json`](../../examples/stock-movements.seed.json) lists the expected starter rows for inspection and tests. The **Install demo data** XF000 rule embeds those synthetic rows so the definition runs from a single file; it inserts only missing keys. [`examples/README.md`](../../examples/README.md) gives the browser walkthrough.
+
+| Capability demonstrated | Source basis |
+| --- | --- |
+| Web JSON import → edit → save/reload → inspect/apply → shared execution | O01 acceptance and [handoff](../handoff/issues/O01.md); Driver 1.3.36 `driver/help/Index.html` L20, L30, L58 (Editor/Driver roles); Modeler 1.4.50 `modeler/help/XeadFileFormat.pdf` pp.2–3 (fields, keys, relationships). Web JSON is the platform format, not native XML. |
+| XF000 calls searchable XF100, which returns a movement key; XF300 opens two linked tabs and calls XF310, then rereads on save | `driver/help/Instance.HTML` L19, L313, L326 (call and maps); `Function100.HTML`; `Function300.HTML` L18, L130, L136; Editor/Driver `XeafFileFormat.pdf` pp.2–4 (Filter, XF300 Header/Detail/Button). |
+| XF310 stages active catalogue items scoped by the current header's zone; mapped SKU and decimal quantity; valid and invalid detail entry | `driver/help/Function310.HTML`; `XeafFileFormat.pdf` p.4 (XF310 keys, columns, AddRowListColumn and AddRowListButton); `Table.HTML` (table rules). The Web `addRowList` mapping is exercised, not a claim about the native legacy form (R21). |
+| Checklist reads saved lines and preselects previously checked items; confirm replaces that movement's checks in one transaction, cancel writes nothing | `driver/help/Session.HTML` L356–363 (checklist API); `Instance.HTML` L26, L35–73 (transaction and TableOperator). |
+| XF390 header/detail PDF with quantity total; retained XF300 detail Excel output | `driver/help/Function390.HTML` and `XeafFileFormat.pdf` pp.4–5 (report layout, fields and columns); `Function300.HTML` (`OUTPUT`; R32). |
+| Scheduled XF000 audit counts committed lines and displays the result through the console and Session APIs | `driver/help/Function000.HTML` and `XeafFileFormat.pdf` p.2 (`TimerOption`/`TimerMessage`); `Session.HTML` L44, L49–50 (Session ID and attributes); `Instance.HTML` L365 (status line). |
+
+Source versions and provenance: [sources.json](../inventory/sources.json), [details.md](../inventory/details.md), and the individual handoff positions. The original installation was not present at `%LOCALAPPDATA%/XTeaLab` in this worktree environment; no fresh native probe or distribution comparison was performed.
+
+## Gaps and assumptions
+
+- No runtime or storage change was needed for this composition. The only shared change extracts the original file picker's parse/schema/identity ingress into `parseWebDefinition` in `packages/model/src/definition-scan.ts`, called by `apps/web/src/ApplicationStudio.tsx` and the HTTP test. Draft reload still uses the same identity promotion; save, edit, apply and run contracts are unchanged.
+- Seed transfer boundary: `/legacy-data` requires preserved native XEAF input. It is not a bulk data importer for a Web-only definition. The example deliberately uses its own idempotent XF000 over the ordinary table operators, rather than claiming a Derby migration or adding a second platform import path. The separate seed JSON is not a file to upload. This demo does not implement on-hand inventory balances or catalogue maintenance.
+- No unsupported engine-internal form is needed by this definition. For example, XF300 `CALL(EditMovement)` uses the current parameter map, not the distinct XF310 `CALL_TO_ADD` mapping syntax. The example does not evidence XF300 recursive/reverse structure trees (R19), native AddRowList compatibility (R21), external data transfer, or the other unverified rows summarized in the [O01 matrix](../inventory/o01-evidence.json). The existing D16(a) refusal policy was not changed. Original behavior, Mac, and the integration/browser gate remain unverified by this worker.
+
+## Tests and consumer impact
+
+| Changed surface | Affected existing consumers/operations | Exact spec/case or unit evidence | Exclusion/reason |
+| --- | --- | --- | --- |
+| Web file decoding/schema parse and draft identity promotion | `ApplicationStudio` Modeler/Editor file pickers; GET hydration of saved drafts; bookmarks on unedited imports and duplicate screen fields | `apps/server/src/stock-movements.test.ts` both cases parse the real file, save it, edit and reload a function with stable field identity, inspect and apply it; `tests/e2e/stock-movements.spec.ts` uses the picker and reloads the edit. Existing `tests/e2e/definition-scan-web-identities.spec.ts` RV-02 (unedited unique/duplicate imports) and RV-01 (duplicate filter/tab fields) cover the unchanged ingress behavior. | Browser evidence deferred to integration in bulk mode; identity algorithm, picker event and lifecycle unchanged. |
+| Stock movement, candidate list, and workbook | Existing XF000/XF100 launcher, retained XF300/XF310 calls, candidate editor, and Excel download; production controls/routes unchanged | `stock-movements.test.ts`: “O01 stock movement composes XF100 → XF300 → XF310, stages a scoped add-row and exports the saved detail”; browser spec adds, saves and downloads the same catalogue item. Existing coverage: `detail-row-add.spec.ts`, `header-execution.spec.ts`, `excel-output.spec.ts`. | Only the new HTTP unit case run here; no changes to existing consumers. |
+| Checklist, report, timer | Existing checklist persistence, private run output, timer console and Session adapters; no production dispatch or UI changes | `stock-movements.test.ts`: “O01 stock checklist cancel and commit, scoped XF390 download, scheduled Session audit”; browser spec confirms, views the second tab, downloads the PDF and runs the timer immediately. Existing coverage: `check-list.spec.ts`, `header-detail-report.spec.ts`, `r02-schedule.spec.ts`. | Worker did not run browser, original Driver or full gate. |
+
+Worker checks (Node 24.19.0): `npm run check` passed with zero errors (20 warnings in unchanged files); `npx vp test run apps/server/src/stock-movements.test.ts` passed (2 tests). No independent review claimed.

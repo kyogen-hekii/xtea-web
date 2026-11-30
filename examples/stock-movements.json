@@ -1,0 +1,870 @@
+{
+  "formatVersion": 2,
+  "documents": [
+    {
+      "id": "StockMovements",
+      "kind": "runtime",
+      "name": "Stock movements",
+      "diagrams": [],
+      "sourceTree": "",
+      "editorSystem": {
+        "format": 1,
+        "subDBs": [],
+        "printFonts": [
+          {
+            "id": "BODY",
+            "attributes": {
+              "ID": "BODY",
+              "FontName": "Body",
+              "PDFFontName": "Helvetica",
+              "PDFEncoding": "Cp1252"
+            }
+          }
+        ]
+      },
+      "nativeDefinitions": {
+        "format": 1,
+        "entries": []
+      },
+      "sourceHash": "",
+      "functionDefinitionIdentityVersion": 1,
+      "fieldIdentityVersion": 1,
+      "tables": [
+        {
+          "id": "MOVEMENT",
+          "name": "Movement",
+          "code": "MOVEMENT",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "TICKET",
+              "name": "Ticket",
+              "type": "VARCHAR",
+              "size": 50,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "ZONE",
+              "name": "Zone",
+              "type": "VARCHAR",
+              "size": 50,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "DAY",
+              "name": "Movement date",
+              "type": "DATE",
+              "size": 10,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "TITLE",
+              "name": "Movement title",
+              "type": "VARCHAR",
+              "size": 50,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["TICKET"]
+            }
+          ],
+          "references": [],
+          "scripts": [],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        },
+        {
+          "id": "STOCK_ITEM",
+          "name": "Stock catalogue",
+          "code": "STOCK_ITEM",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "SKU",
+              "name": "SKU",
+              "type": "VARCHAR",
+              "size": 50,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "ZONE",
+              "name": "Zone",
+              "type": "VARCHAR",
+              "size": 50,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "LABEL",
+              "name": "Item name",
+              "type": "VARCHAR",
+              "size": 50,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "ACTIVE",
+              "name": "Available",
+              "type": "VARCHAR",
+              "size": 1,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "PACK",
+              "name": "Suggested quantity",
+              "type": "DECIMAL",
+              "size": 10,
+              "scale": 2,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["SKU"]
+            }
+          ],
+          "references": [],
+          "scripts": [],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        },
+        {
+          "id": "MOVE_LINE",
+          "name": "Lines",
+          "code": "MOVE_LINE",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "BATCH",
+              "name": "Movement ticket",
+              "type": "VARCHAR",
+              "size": 50,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "ITEM",
+              "name": "SKU",
+              "type": "VARCHAR",
+              "size": 50,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "QTY",
+              "name": "Quantity",
+              "type": "DECIMAL",
+              "size": 10,
+              "scale": 2,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["BATCH", "ITEM"]
+            }
+          ],
+          "references": [
+            {
+              "id": "movement",
+              "target": "MOVEMENT",
+              "alias": "movement",
+              "fields": ["BATCH"],
+              "targetFields": ["TICKET"],
+              "displayFields": [],
+              "enforce": true,
+              "attributes": {}
+            },
+            {
+              "id": "item",
+              "target": "STOCK_ITEM",
+              "alias": "item",
+              "fields": ["ITEM"],
+              "targetFields": ["SKU"],
+              "displayFields": ["LABEL"],
+              "enforce": true,
+              "attributes": {}
+            }
+          ],
+          "scripts": [
+            {
+              "id": "positive-BC",
+              "name": "positive-BC",
+              "event": "BC",
+              "phase": "",
+              "text": "if (Number(MOVE_LINE_QTY.value) <= 0) MOVE_LINE_QTY.setError('Quantity must be greater than zero.');",
+              "attributes": {}
+            },
+            {
+              "id": "positive-BU",
+              "name": "positive-BU",
+              "event": "BU",
+              "phase": "",
+              "text": "if (Number(MOVE_LINE_QTY.value) <= 0) MOVE_LINE_QTY.setError('Quantity must be greater than zero.');",
+              "attributes": {}
+            }
+          ],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        },
+        {
+          "id": "MOVE_CHECK",
+          "name": "Checks",
+          "code": "MOVE_CHECK",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "MOVEMENT_ID",
+              "name": "Movement ticket",
+              "type": "VARCHAR",
+              "size": 50,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "CHECKED_SKU",
+              "name": "Checked SKU",
+              "type": "VARCHAR",
+              "size": 50,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["MOVEMENT_ID", "CHECKED_SKU"]
+            }
+          ],
+          "references": [
+            {
+              "id": "movement",
+              "target": "MOVEMENT",
+              "alias": "movement",
+              "fields": ["MOVEMENT_ID"],
+              "targetFields": ["TICKET"],
+              "displayFields": [],
+              "enforce": true,
+              "attributes": {}
+            },
+            {
+              "id": "checkedItem",
+              "target": "STOCK_ITEM",
+              "alias": "checkedItem",
+              "fields": ["CHECKED_SKU"],
+              "targetFields": ["SKU"],
+              "displayFields": ["LABEL"],
+              "enforce": true,
+              "attributes": {}
+            }
+          ],
+          "scripts": [],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        }
+      ],
+      "domains": {
+        "format": 1,
+        "entries": []
+      },
+      "functions": [
+        {
+          "id": "SeedStock",
+          "name": "Install demo data",
+          "type": "XF000",
+          "group": "",
+          "table": "",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [
+            {
+              "id": "execute",
+              "name": "execute",
+              "event": "execute",
+              "phase": "",
+              "text": "// Synthetic demo data; this example does not replace existing records.\nconst tables = {\n  \"MOVEMENT\": [\n    {\n      \"TICKET\": \"M-101\",\n      \"ZONE\": \"NORTH\",\n      \"DAY\": \"2026-10-19\",\n      \"TITLE\": \"North replenishment\"\n    },\n    {\n      \"TICKET\": \"M-202\",\n      \"ZONE\": \"SOUTH\",\n      \"DAY\": \"2026-10-20\",\n      \"TITLE\": \"South replenishment\"\n    }\n  ],\n  \"STOCK_ITEM\": [\n    {\n      \"SKU\": \"BOLT\",\n      \"ZONE\": \"NORTH\",\n      \"LABEL\": \"Steel bolt\",\n      \"ACTIVE\": \"Y\",\n      \"PACK\": \"12.50\"\n    },\n    {\n      \"SKU\": \"GASKET\",\n      \"ZONE\": \"NORTH\",\n      \"LABEL\": \"Rubber gasket\",\n      \"ACTIVE\": \"Y\",\n      \"PACK\": \"3.25\"\n    },\n    {\n      \"SKU\": \"OLD\",\n      \"ZONE\": \"NORTH\",\n      \"LABEL\": \"Retired fitting\",\n      \"ACTIVE\": \"N\",\n      \"PACK\": \"4.00\"\n    },\n    {\n      \"SKU\": \"VALVE\",\n      \"ZONE\": \"SOUTH\",\n      \"LABEL\": \"Brass valve\",\n      \"ACTIVE\": \"Y\",\n      \"PACK\": \"1.00\"\n    }\n  ],\n  \"MOVE_LINE\": [\n    {\n      \"BATCH\": \"M-101\",\n      \"ITEM\": \"BOLT\",\n      \"QTY\": \"2.50\"\n    },\n    {\n      \"BATCH\": \"M-202\",\n      \"ITEM\": \"VALVE\",\n      \"QTY\": \"1.00\"\n    }\n  ],\n  \"MOVE_CHECK\": []\n};\nconst keys = {\"MOVEMENT\":[\"TICKET\"],\"STOCK_ITEM\":[\"SKU\"],\"MOVE_LINE\":[\"BATCH\",\"ITEM\"],\"MOVE_CHECK\":[\"MOVEMENT_ID\",\"CHECKED_SKU\"]};\nlet count = 0;\nfor (const name of Object.keys(tables)) {\n  for (const row of tables[name]) {\n    const find = instance.createTableOperator('Select', name);\n    for (const key of keys[name]) find.addKeyValue(key, row[key]);\n    if (find.next()) continue;\n    const put = instance.createTableOperator('Insert', name);\n    for (const field of Object.keys(row)) put.setValueOf(field, row[field]);\n    if (put.execute() !== 1) throw Error('Could not insert demo record into ' + name);\n    count++;\n  }\n}\nif (count > 0) instance.commit();\ninstance.returnMap.put('INSERTED', count);\ninstance.returnMap.put('RETURN_MESSAGE', 'Demo records added: ' + count);",
+              "attributes": {}
+            }
+          ],
+          "attributes": {}
+        },
+        {
+          "id": "OpenMovement",
+          "name": "Open a movement",
+          "type": "XF000",
+          "group": "",
+          "table": "",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [
+            {
+              "id": "execute",
+              "name": "execute",
+              "event": "execute",
+              "phase": "",
+              "text": "instance.callFunction('ChooseMovement');\nconst ticket = instance.returnMap.get('TICKET');\nif (ticket != null) {\n  instance.parmMap.put('TICKET', ticket);\n  instance.callFunction('MovementBoard');\n}",
+              "attributes": {}
+            }
+          ],
+          "attributes": {}
+        },
+        {
+          "id": "CheckMovement",
+          "name": "Check movement items",
+          "type": "XF000",
+          "group": "",
+          "table": "",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [
+            {
+              "id": "execute",
+              "name": "execute",
+              "event": "execute",
+              "phase": "",
+              "text": "instance.callFunction('ChooseMovement');\nconst ticket = instance.returnMap.get('TICKET');\nif (ticket != null) {\n  instance.parmMap.put('TICKET', ticket);\nconst rows = instance.createTableOperator('Select','MOVE_LINE');\nrows.addKeyValue('BATCH', ticket);\nconst checks = session.getCheckListDialog();\nchecks.clear();\nwhile (rows.next()) {\n  const sku = String(rows.getValueOf('ITEM'));\n  const previous = instance.createTableOperator('Select','MOVE_CHECK');\n  previous.addKeyValue('MOVEMENT_ID',ticket); previous.addKeyValue('CHECKED_SKU',sku);\n  checks.addRow(sku,sku,previous.next());\n}\nchecks.sortList(true);\nif (checks.request('Check stock items') === 0) {\nconst existing = instance.createTableOperator('Delete','MOVE_CHECK');\nexisting.addKeyValue('MOVEMENT_ID', ticket); existing.execute();\nconst selected = String(checks.getListSelected() || '');\nconst skus = selected === '' ? [] : selected.split(';');\nfor (const sku of skus) {\n  const op = instance.createTableOperator('Insert','MOVE_CHECK');\n  op.setValueOf('MOVEMENT_ID',ticket); op.setValueOf('CHECKED_SKU',sku); op.execute();\n}\ninstance.commit();\ninstance.returnMap.put('CHECKED', skus.length);\ninstance.returnMap.put('RETURN_MESSAGE', 'Checked items: ' + skus.length);\n}\n}",
+              "attributes": {}
+            }
+          ],
+          "attributes": {}
+        },
+        {
+          "id": "PrintMovement",
+          "name": "Print movement manifest",
+          "type": "XF000",
+          "group": "",
+          "table": "",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [
+            {
+              "id": "execute",
+              "name": "execute",
+              "event": "execute",
+              "phase": "",
+              "text": "instance.callFunction('ChooseMovement');\nconst ticket = instance.returnMap.get('TICKET');\nif (ticket != null) {\n  instance.parmMap.put('TICKET', ticket);\n  instance.callFunction('MovementManifest');\n}",
+              "attributes": {}
+            }
+          ],
+          "attributes": {}
+        },
+        {
+          "id": "StockAudit",
+          "name": "Stock count timer",
+          "type": "XF000",
+          "group": "",
+          "table": "",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [
+            {
+              "id": "execute",
+              "name": "execute",
+              "event": "execute",
+              "phase": "",
+              "text": "const rows = instance.createTableOperator('Select','MOVE_LINE');\nlet count = 0;\nwhile (rows.next()) count++;\nsession.setAttribute('STOCK_AUDIT_LINES', String(count));\ninstance.returnMap.put('AUDIT_LINES', session.getAttribute('STOCK_AUDIT_LINES'));\ninstance.returnMap.put('SESSION', session.getSessionID());\ninstance.setStatusMessage('Stock lines counted: ' + count);",
+              "attributes": {}
+            }
+          ],
+          "attributes": {
+            "TimerOption": "REPEAT(00:00,23:59,60)",
+            "TimerMessage": "Count all saved movement lines."
+          }
+        },
+        {
+          "id": "ChooseMovement",
+          "name": "Choose a stock movement",
+          "type": "XF100",
+          "group": "",
+          "table": "MOVEMENT",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [
+            {
+              "source": "MOVEMENT.TICKET",
+              "caption": "Ticket",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "MOVEMENT.ZONE",
+              "caption": "Zone",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "MOVEMENT.DAY",
+              "caption": "Movement date",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "MOVEMENT.TITLE",
+              "caption": "Movement title",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "fields": [],
+          "filters": [
+            {
+              "source": "MOVEMENT.TICKET",
+              "caption": "Find ticket",
+              "options": "SCAN",
+              "visible": true
+            }
+          ],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {}
+        },
+        {
+          "id": "MovementBoard",
+          "name": "Movement board",
+          "type": "XF300",
+          "group": "",
+          "table": "MOVEMENT",
+          "headerKeys": [],
+          "details": [
+            {
+              "id": "lines",
+              "name": "Lines",
+              "table": "MOVE_LINE",
+              "headerFields": ["TICKET"],
+              "keyFields": ["BATCH", "ITEM"],
+              "columns": [
+                {
+                  "source": "MOVE_LINE.ITEM",
+                  "caption": "SKU",
+                  "options": "",
+                  "visible": true
+                },
+                {
+                  "source": "item.LABEL",
+                  "caption": "Item name",
+                  "options": "",
+                  "visible": true
+                },
+                {
+                  "source": "MOVE_LINE.QTY",
+                  "caption": "Quantity",
+                  "options": "",
+                  "visible": true
+                }
+              ],
+              "filters": [],
+              "buttons": [
+                {
+                  "caption": "Edit movement",
+                  "action": "CALL(EditMovement)",
+                  "position": 0,
+                  "number": "5"
+                },
+                {
+                  "caption": "Excelへ出力",
+                  "action": "OUTPUT",
+                  "position": 1,
+                  "number": "6"
+                }
+              ],
+              "scripts": [],
+              "attributes": {}
+            },
+            {
+              "id": "checks",
+              "name": "Checks",
+              "table": "MOVE_CHECK",
+              "headerFields": ["TICKET"],
+              "keyFields": ["MOVEMENT_ID", "CHECKED_SKU"],
+              "columns": [
+                {
+                  "source": "MOVE_CHECK.CHECKED_SKU",
+                  "caption": "Checked SKU",
+                  "options": "",
+                  "visible": true
+                },
+                {
+                  "source": "checkedItem.LABEL",
+                  "caption": "Item name",
+                  "options": "",
+                  "visible": true
+                }
+              ],
+              "filters": [],
+              "buttons": [],
+              "scripts": [],
+              "attributes": {
+                "InitialListing": "T",
+                "DetailFunction": "NONE"
+              }
+            }
+          ],
+          "description": "",
+          "columns": [],
+          "fields": [
+            {
+              "source": "MOVEMENT.TICKET",
+              "caption": "Ticket",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "MOVEMENT.ZONE",
+              "caption": "Zone",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "MOVEMENT.DAY",
+              "caption": "Movement date",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "MOVEMENT.TITLE",
+              "caption": "Movement title",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "filters": [],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {}
+        },
+        {
+          "id": "EditMovement",
+          "name": "Edit stock movement",
+          "type": "XF310",
+          "group": "",
+          "table": "MOVEMENT",
+          "headerKeys": [],
+          "details": [
+            {
+              "id": "lines",
+              "name": "Lines",
+              "table": "MOVE_LINE",
+              "headerFields": ["TICKET"],
+              "keyFields": ["BATCH", "ITEM"],
+              "columns": [
+                {
+                  "source": "MOVE_LINE.ITEM",
+                  "caption": "SKU",
+                  "options": "",
+                  "visible": true
+                },
+                {
+                  "source": "MOVE_LINE.QTY",
+                  "caption": "Quantity",
+                  "options": "",
+                  "visible": true
+                }
+              ],
+              "filters": [],
+              "buttons": [],
+              "scripts": [],
+              "attributes": {}
+            }
+          ],
+          "description": "",
+          "columns": [],
+          "fields": [
+            {
+              "source": "MOVEMENT.TICKET",
+              "caption": "Ticket",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "MOVEMENT.ZONE",
+              "caption": "Zone",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "MOVEMENT.DAY",
+              "caption": "Movement date",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "MOVEMENT.TITLE",
+              "caption": "Movement title",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "filters": [],
+          "buttons": [
+            {
+              "caption": "まとめて保存",
+              "action": "UPDATE",
+              "position": 0,
+              "number": "8"
+            }
+          ],
+          "scripts": [],
+          "attributes": {},
+          "addRowList": {
+            "table": "STOCK_ITEM",
+            "columns": [
+              {
+                "source": "STOCK_ITEM.SKU",
+                "caption": "SKU",
+                "options": "",
+                "visible": true
+              },
+              {
+                "source": "STOCK_ITEM.LABEL",
+                "caption": "Catalogue item",
+                "options": "",
+                "visible": true
+              },
+              {
+                "source": "STOCK_ITEM.PACK",
+                "caption": "Suggested quantity",
+                "options": "",
+                "visible": true
+              }
+            ],
+            "filters": [
+              {
+                "source": "STOCK_ITEM.LABEL",
+                "caption": "Find item",
+                "options": "SCAN",
+                "visible": true
+              }
+            ],
+            "buttons": [
+              {
+                "caption": "選択した行を追加",
+                "action": "ADD_SELECTED"
+              }
+            ],
+            "mapping": [
+              {
+                "from": "STOCK_ITEM.SKU",
+                "to": "MOVE_LINE.ITEM"
+              },
+              {
+                "from": "STOCK_ITEM.PACK",
+                "to": "MOVE_LINE.QTY"
+              }
+            ],
+            "headerMapping": [
+              {
+                "from": "MOVEMENT.ZONE",
+                "to": "STOCK_ITEM.ZONE"
+              }
+            ],
+            "fixedWhere": "ACTIVE = 'Y'",
+            "orderBy": "STOCK_ITEM.SKU(A)",
+            "attributes": {}
+          }
+        },
+        {
+          "id": "MovementManifest",
+          "name": "Movement manifest",
+          "type": "XF390",
+          "outputDefinitionVersion": 1,
+          "group": "",
+          "table": "MOVEMENT",
+          "headerKeys": [],
+          "details": [
+            {
+              "id": "lines",
+              "name": "Lines",
+              "table": "MOVE_LINE",
+              "headerFields": ["TICKET"],
+              "keyFields": ["BATCH", "ITEM"],
+              "columns": [
+                {
+                  "source": "MOVE_LINE.ITEM",
+                  "caption": "SKU",
+                  "options": "",
+                  "visible": true,
+                  "attributes": {
+                    "Width": "22",
+                    "Alignment": "LEFT"
+                  }
+                },
+                {
+                  "source": "item.LABEL",
+                  "caption": "Item name",
+                  "options": "",
+                  "visible": true,
+                  "attributes": {
+                    "Width": "54",
+                    "Alignment": "LEFT"
+                  }
+                },
+                {
+                  "source": "MOVE_LINE.QTY",
+                  "caption": "Quantity",
+                  "options": "WITH_TOTAL",
+                  "visible": true,
+                  "attributes": {
+                    "Width": "26",
+                    "Alignment": "RIGHT"
+                  }
+                }
+              ],
+              "filters": [],
+              "buttons": [],
+              "scripts": [],
+              "attributes": {
+                "FontID": "BODY",
+                "FontSize": "10",
+                "FontStyle": "NORMAL",
+                "OrderBy": "MOVE_LINE.ITEM(A)"
+              }
+            }
+          ],
+          "description": "",
+          "columns": [],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {
+            "PageSize": "A5",
+            "Direction": "NORMAL",
+            "Margins": "20;20;20;20",
+            "WithPageNumber": "T"
+          },
+          "phrases": [
+            {
+              "id": "heading",
+              "attributes": {
+                "FontID": "BODY",
+                "FontSize": "10",
+                "FontStyle": "NORMAL",
+                "Block": "PARAGRAPH",
+                "Value": "&Text(Stock movement )&DataSource(MOVEMENT.TICKET)&Text( / )&DataSource(MOVEMENT.TITLE)",
+                "Order": "10",
+                "Alignment": "LEFT"
+              }
+            }
+          ]
+        }
+      ],
+      "designFunctionIdentityVersion": 1,
+      "relationships": [],
+      "menus": [
+        {
+          "id": "MAIN",
+          "name": "Stock movements",
+          "functions": ["SeedStock", "OpenMovement", "CheckMovement", "PrintMovement", "StockAudit"]
+        }
+      ],
+      "groups": [],
+      "scripts": [],
+      "system": {
+        "format": 1,
+        "description": "",
+        "version": "",
+        "refFiles": "",
+        "docFileFormat": "",
+        "terms": []
+      },
+      "maintenanceLogs": [],
+      "attributes": {}
+    }
+  ],
+  "mappings": []
+}

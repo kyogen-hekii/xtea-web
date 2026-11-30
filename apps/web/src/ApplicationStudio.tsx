@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { SqlContext } from './SqlCompatibilityContext';
 import {
-  applicationSchema,
+  parseWebDefinition,
   definitionHistory,
   definitionOperationLabel,
   identifyDefinitionHistory,
   recordDefinition,
   recordDeletedDefinitionSources,
   mapScanScreenFields,
-  identifyScanScreenFields,
+  identifyDraftScreenFields,
   travelDefinition,
   type DefinitionHistory,
   appendMaintenanceChanges,
@@ -51,15 +51,6 @@ function contentSnapshot(definition: ApplicationDefinition) {
       ).functions.map(({ editorIdentity: _identity, ...fn }) => fn),
     })),
   });
-}
-// Promote at draft ingress, not only in an Editor view: an unedited import can be
-// saved too, and must persist the same identities that its bookmarks already use.
-// This is bookkeeping only (excluded by contentSnapshot), not a history/journal edit.
-function identifyDraftScreenFields(definition: ApplicationDefinition): ApplicationDefinition {
-  const documents = definition.documents.map((document) => identifyScanScreenFields(document));
-  return documents.some((document, index) => document !== definition.documents[index])
-    ? { ...definition, documents }
-    : definition;
 }
 type Change = {
   table: string;
@@ -537,9 +528,7 @@ export function ApplicationStudio({
     setBusy(true);
     try {
       if (file.size > 15 * 1024 * 1024) throw new Error('定義ファイルは15MB以内で選んでください。');
-      const imported = identifyDraftScreenFields(
-        applicationSchema.parse(JSON.parse(await file.text())),
-      );
+      const imported = parseWebDefinition(await file.text());
       if (loadedProject.current !== project.id || projectEpoch.current !== epoch) return;
       if (dirty && !window.confirm('保存していない編集を、ファイルの定義で置き換えますか？'))
         return;

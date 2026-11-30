@@ -1,0 +1,17 @@
+{
+  "MOVEMENT": [
+    { "TICKET": "M-101", "ZONE": "NORTH", "DAY": "2026-10-19", "TITLE": "North replenishment" },
+    { "TICKET": "M-202", "ZONE": "SOUTH", "DAY": "2026-10-20", "TITLE": "South replenishment" }
+  ],
+  "STOCK_ITEM": [
+    { "SKU": "BOLT", "ZONE": "NORTH", "LABEL": "Steel bolt", "ACTIVE": "Y", "PACK": "12.50" },
+    { "SKU": "GASKET", "ZONE": "NORTH", "LABEL": "Rubber gasket", "ACTIVE": "Y", "PACK": "3.25" },
+    { "SKU": "OLD", "ZONE": "NORTH", "LABEL": "Retired fitting", "ACTIVE": "N", "PACK": "4.00" },
+    { "SKU": "VALVE", "ZONE": "SOUTH", "LABEL": "Brass valve", "ACTIVE": "Y", "PACK": "1.00" }
+  ],
+  "MOVE_LINE": [
+    { "BATCH": "M-101", "ITEM": "BOLT", "QTY": "2.50" },
+    { "BATCH": "M-202", "ITEM": "VALVE", "QTY": "1.00" }
+  ],
+  "MOVE_CHECK": []
+}

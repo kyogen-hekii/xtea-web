@@ -1,8 +1,10 @@
 import {
+  applicationSchema,
   modelDocumentSchema,
   optionTokens,
   screenFieldWithOptions,
   validateApplication,
+  type ApplicationDefinition,
   type ModelDocument,
   type ScreenField,
   type ModelButton,
@@ -86,6 +88,22 @@ export function identifyScanScreenFields(
       : { ...field, editorIdentity: identityFor(field) },
   );
 }
+
+/** Promote editor identities at draft ingress, including unedited imports. */
+export function identifyDraftScreenFields(
+  definition: ApplicationDefinition,
+): ApplicationDefinition {
+  const documents = definition.documents.map((document) => identifyScanScreenFields(document));
+  return documents.some((document, index) => document !== definition.documents[index])
+    ? { ...definition, documents }
+    : definition;
+}
+
+/** Read a Web definition exactly as the design/editor file picker does. */
+export function parseWebDefinition(text: string): ApplicationDefinition {
+  return identifyDraftScreenFields(applicationSchema.parse(JSON.parse(text)));
+}
+
 /** Provenance wins over editable labels/positions; older Web children use a unique logical key.
  * Duplicate identities fail closed, including after a sibling is removed. */
 export function scanChildIdentity<T extends { sourceNodeId?: string; editorIdentity?: string }>(
