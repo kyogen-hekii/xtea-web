@@ -15,6 +15,8 @@ const allow = new Set([
   'packages/legacy-import/src/application.ts',
   'packages/legacy-import/src/function-export.ts',
   'packages/legacy-import/src/native-export.ts',
+  // M2-G3XML recognizes these names for import diagnostics only; D3 still keeps them inert.
+  'packages/legacy-import/src/native-paths.ts',
   'packages/legacy-import/src/project-export.ts',
 ]);
 const modelFile = 'packages/model/src/application.ts';
