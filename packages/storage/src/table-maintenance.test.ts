@@ -1,0 +1,279 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { expect, test } from 'vitest';
+import type { MaintenanceCommand, RecordValues } from '@xtea/model';
+import { ProjectStore } from './index';
+import { physicalTable, quoteIdentifier } from './application-store';
+import { maintenanceFixture } from '../../../tests/fixtures/table-maintenance';
+import { importedApplyDefinition } from '../../../tests/fixtures/application-apply';
+
+async function withProject(work: (f: ReturnType<typeof setup>) => void) {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-maint-'));
+  const store = new ProjectStore(root);
+  try {
+    const fixture = setup(root, store);
+    try {
+      work(fixture);
+    } finally {
+      fixture.db.close();
+    }
+  } finally {
+    await store.closeExecutions();
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+function setup(root: string, store: ProjectStore) {
+  const project = store.create({ name: 'Maintenance records' }).id;
+  const fixture = maintenanceFixture();
+  const { definition, document, table } = fixture;
+  store.saveApplication(project, 0, definition);
+  store.applyApplication(project, 1, document.id);
+  const db = new DatabaseSync(join(root, project, 'data.sqlite3'));
+  const physical = quoteIdentifier(physicalTable(db, document.id, table.id));
+  const target = { document: document.id, table: table.id, definitionRevision: 1 };
+  const query = { ...target, order: [], filter: [], offset: 0 };
+  const command = (input: MaintenanceCommand) => store.maintenanceCommand(project, input);
+  const create = (values: RecordValues) => command({ ...target, operation: 'create', values });
+  const browse = () => store.maintenanceBrowse(project, query);
+  return { ...fixture, project, store, db, physical, target, query, command, create, browse };
+}
+const price = '12345678901234567890.0001';
+
+test('an imported definition uses the same maintenance model and leaves omitted binary data intact', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-maint-import-'));
+  const store = new ProjectStore(root);
+  try {
+    const project = store.create({ name: 'Imported maintenance' }).id;
+    const definition = importedApplyDefinition();
+    const document = definition.documents.find((d) => d.kind === 'runtime')!;
+    const table = document.tables[0]!;
+    store.saveApplication(project, 0, definition);
+    store.applyApplication(project, 1, document.id);
+    const target = { document: document.id, table: table.id, definitionRevision: 1 };
+    store.maintenanceCommand(project, {
+      ...target,
+      operation: 'create',
+      values: { SKU: 'xyz', QTY: '2.00' },
+    });
+    const db = new DatabaseSync(join(root, project, 'data.sqlite3'));
+    try {
+      const physical = quoteIdentifier(physicalTable(db, document.id, table.id));
+      db.exec(`UPDATE ${physical} SET PHOTO=x'FFFF00'`);
+      const view = store.maintenanceBrowse(project, {
+        ...target,
+        order: [],
+        filter: [],
+        offset: 0,
+      });
+      const [row] = view.rows;
+      expect(view.omitted).toContain('PHOTO');
+      expect(row!.values).not.toHaveProperty('PHOTO');
+      store.maintenanceCommand(project, {
+        ...target,
+        operation: 'update',
+        key: row!.key,
+        revision: row!.revision,
+        values: { MEMO: '保存' },
+      });
+      expect(db.prepare(`SELECT HEX(PHOTO) AS bytes, MEMO FROM ${physical}`).get()).toEqual({
+        bytes: 'FFFF00',
+        MEMO: '保存',
+      });
+    } finally {
+      db.close();
+    }
+  } finally {
+    await store.closeExecutions();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('typed composite-key CRUD shares row versions with runtime and commits audit atomically', () =>
+  withProject((f) => {
+    expect(f.store.maintenanceTables(f.project)).toMatchObject({
+      revision: 1,
+      tables: [{ id: f.table.id }],
+    });
+    f.create({ GROUP_ID: 'a', SEQ: '9007199254740993', PRICE: price, MEMO: null });
+    const [row] = f.browse().rows;
+    expect(row).toMatchObject({
+      key: { GROUP_ID: 'a', SEQ: '9007199254740993' },
+      values: { PRICE: price, MEMO: null },
+    });
+    expect(() => f.create({ ...row!.key, PRICE: '1.00001' })).toThrow();
+    expect(() => f.create({ ...row!.key })).toThrow(/重複/);
+    expect(() =>
+      f.command({
+        ...f.target,
+        operation: 'update',
+        key: row!.key,
+        revision: row!.revision,
+        values: { SEQ: '1' },
+      }),
+    ).toThrow(/項目/);
+    expect(f.browse().history).toHaveLength(1);
+    const oldRuntime = f.store.applicationRecord(f.project, f.edit.id, row!.key);
+    const list = () =>
+      f.store.applicationList(f.project, f.list.id, { refresh: 'maintenance-shared' }).records;
+    const beforeListing = list();
+    expect(beforeListing).toHaveLength(1);
+    f.command({
+      ...f.target,
+      operation: 'update',
+      key: row!.key,
+      revision: row!.revision,
+      values: { MEMO: '' },
+    });
+    expect(f.browse().rows[0]!.values.MEMO).toBe('');
+    expect(list()[0]).toMatchObject({ values: { [f.table.id + '.MEMO']: '' } });
+    expect(list()[0]!.revision).not.toBe(beforeListing[0]!.revision);
+    expect(() =>
+      f.store.writeApplicationRecord(f.project, f.edit.id, 'update', {
+        key: oldRuntime.key,
+        revision: oldRuntime.revision,
+        definitionRevision: 1,
+        values: { PRICE: '1.5000' },
+      }),
+    ).toThrow();
+    const offer = f.browse().rows[0]!;
+    const runtime = f.store.applicationRecord(f.project, f.edit.id, offer.key);
+    f.store.writeApplicationRecord(f.project, f.edit.id, 'update', {
+      key: runtime.key,
+      revision: runtime.revision,
+      definitionRevision: 1,
+      values: { PRICE: '2.5000' },
+    });
+    const remove = {
+      ...f.target,
+      operation: 'delete' as const,
+      key: offer.key,
+      revision: offer.revision,
+    };
+    expect(() => f.command(remove)).toThrow(/変更されました/);
+    expect(f.browse().history).toHaveLength(2);
+    f.command({ ...remove, revision: f.browse().rows[0]!.revision });
+    expect(f.browse().rows).toHaveLength(0);
+    expect(f.browse().history.map((row) => row.operation)).toEqual([
+      'maintenance-delete',
+      'maintenance-update',
+      'maintenance-create',
+    ]);
+  }));
+
+test('exact range order, out-of-range refusal, stale previews, conflicts, and overlapping renumber', () =>
+  withProject((f) => {
+    f.create({ GROUP_ID: 'a', SEQ: '1', PRICE: price });
+    f.create({ GROUP_ID: 'a', SEQ: '2', PRICE: '2.0000' });
+    f.create({ GROUP_ID: 'a', SEQ: '3', PRICE: null });
+    const plan = {
+      ...f.target,
+      order: [{ field: 'PRICE', direction: 'asc' as const }],
+      filter: [],
+      range: { offset: 1, count: 2 },
+      numbering: { field: 'SEQ', start: '1', step: '1' },
+    };
+    const preview = (input = plan) => f.store.maintenancePreview(f.project, input);
+    const apply = (token: string, input = plan) =>
+      f.command({ ...input, operation: 'renumber', preview: token });
+    expect(preview().entries).toEqual([
+      {
+        position: 2,
+        before: { GROUP_ID: 'a', SEQ: '2' },
+        after: { GROUP_ID: 'a', SEQ: '1' },
+        conflict: false,
+      },
+      {
+        position: 3,
+        before: { GROUP_ID: 'a', SEQ: '1' },
+        after: { GROUP_ID: 'a', SEQ: '2' },
+        conflict: false,
+      },
+    ]);
+    expect(() => preview({ ...plan, range: { offset: 1, count: 3 } })).toThrow(/範囲/);
+    expect(() =>
+      preview({ ...plan, numbering: { ...plan.numbering, start: '9223372036854775808' } }),
+    ).toThrow();
+    const collision = { ...plan, numbering: { ...plan.numbering, start: '3' } };
+    expect(preview(collision).entries[0]!.conflict).toBe(true);
+    expect(() => apply(preview(collision).token, collision)).toThrow(/重複/);
+    const old = preview().token;
+    // Simulates an independent SQL tool that does not bump application versions.
+    f.db.exec(`UPDATE ${f.physical} SET MEMO='outside' WHERE SEQ=1`);
+    expect(() => apply(old)).toThrow(/変更されました/);
+    expect(f.browse().history).toHaveLength(3);
+    expect(apply(preview().token)).toEqual({ changed: 2, reclaimedBytes: null });
+    expect(f.browse().rows.map((r) => [r.key.SEQ, r.values.PRICE, r.values.MEMO])).toEqual([
+      ['1', '2.0000', null],
+      ['2', price, 'outside'],
+      ['3', null, null],
+    ]);
+    expect(
+      f.store
+        .maintenanceBrowse(f.project, { ...f.query, filter: [{ field: 'PRICE', value: '2' }] })
+        .rows.map((r) => r.key.SEQ),
+    ).toEqual(['1']);
+  }));
+
+test('late alternate constraint failure rolls back deletes, rows, versions and history; compaction preserves logical values', () =>
+  withProject((f) => {
+    f.create({ GROUP_ID: 'a', SEQ: '1', PRICE: price });
+    f.create({ GROUP_ID: 'a', SEQ: '2', PRICE: '1.0000' });
+    f.create({ GROUP_ID: 'a', SEQ: '-11', PRICE: null });
+    f.db.exec(`CREATE UNIQUE INDEX check_abs ON ${f.physical}(abs(SEQ));
+    CREATE TABLE padding(data BLOB);
+    WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100)
+      INSERT INTO padding SELECT zeroblob(4000) FROM n;
+    DELETE FROM padding;`);
+    const before = f.browse();
+    const input = {
+      ...f.target,
+      order: [],
+      filter: [],
+      range: { offset: 1, count: 2 },
+      numbering: { field: 'SEQ', start: '10', step: '1' },
+    };
+    const plan = f.store.maintenancePreview(f.project, input);
+    expect(plan.entries.every((entry) => !entry.conflict)).toBe(true);
+    expect(() => f.command({ ...input, operation: 'renumber', preview: plan.token })).toThrow(
+      /物理制約/,
+    );
+    expect(f.browse()).toEqual(before);
+    const vacuum = f.command({ ...f.target, operation: 'compact', confirmed: true });
+    expect(vacuum.reclaimedBytes).toBeGreaterThan(0);
+    expect(f.browse()).toEqual(before);
+  }));
+
+test('refuses triggers, cascading relationships, stale active revisions and forged read-only targets', () =>
+  withProject((f) => {
+    f.create({ GROUP_ID: 'a', SEQ: '1' });
+    const row = f.browse().rows[0]!;
+    const remove = {
+      ...f.target,
+      operation: 'delete' as const,
+      key: row.key,
+      revision: row.revision,
+    };
+    f.db.exec(
+      `CREATE TABLE child (G TEXT, N INTEGER, FOREIGN KEY (G,N) REFERENCES ${f.physical}(GROUP_ID,SEQ) ON DELETE CASCADE); INSERT INTO child VALUES ('a   ',1);`,
+    );
+    expect(() => f.command(remove)).toThrow(/外部キー/);
+    f.db.exec(
+      `DROP TABLE child; CREATE TRIGGER abandon BEFORE DELETE ON ${f.physical} BEGIN SELECT RAISE(IGNORE); END;`,
+    );
+    expect(() => f.command(remove)).toThrow(/トリガー/);
+    f.db.exec(
+      `DROP TRIGGER abandon; CREATE TRIGGER lose_audit BEFORE INSERT ON xtea_app_history BEGIN SELECT RAISE(IGNORE); END;`,
+    );
+    expect(() => f.command(remove)).toThrow(/保守ログにトリガー/);
+    f.db.exec('DROP TRIGGER lose_audit');
+    f.db.exec(`INSERT INTO ${f.physical} (GROUP_ID, SEQ) VALUES ('a', 1)`);
+    expect(() => f.browse()).toThrow(/一次キーが定義された型/);
+    f.db.exec(`DELETE FROM ${f.physical} WHERE GROUP_ID='a'`);
+    expect(f.browse().rows).toEqual([row]);
+    expect(() => f.command({ ...remove, table: 'xtea_app_history' })).toThrow(/見つかりません/);
+    f.store.saveApplication(f.project, 1, f.definition);
+    f.store.applyApplication(f.project, 2, f.document.id);
+    expect(() => f.command(remove)).toThrow(/変更されました/);
+  }));

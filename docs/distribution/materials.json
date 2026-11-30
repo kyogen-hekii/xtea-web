@@ -6176,6 +6176,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/TableMaintenance.tsx": {
+      "classification": "ported",
+      "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
+      "change": "React data-maintenance controls based on the distribution table help; no original Java copied."
+    },
     "apps/web/src/SQLTools.tsx": {
       "classification": "ported",
       "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
@@ -7405,6 +7410,11 @@
       "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
       "change": "Project-authored pure predicate/value grammar and positional diagnostics matching the shared Web fixed-WHERE adapter; original syntax semantics, no Java parser code copied."
     },
+    "packages/model/src/table-maintenance.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
+      "change": "Web owner API contract for the Editor data utility and explicit preview/commit."
+    },
     "packages/model/src/sql-ddl.ts": {
       "classification": "ported",
       "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
@@ -8223,6 +8233,11 @@
       "classification": "ported",
       "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
       "change": "Shared SQLite console transaction and resolved-operation authorizer program embedded in a killable subprocess, including archive protection. No original dialog implementation copied."
+    },
+    "packages/storage/src/table-maintenance.ts": {
+      "classification": "ported",
+      "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
+      "change": "SQLite adapter for documented Editor data operations and Web renumber preview; no original Java copied."
     },
     "packages/storage/src/sql-console.ts": {
       "classification": "ported",

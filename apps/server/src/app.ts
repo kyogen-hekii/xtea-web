@@ -37,6 +37,9 @@ import {
   retainedAggregateRemovalReplySchema,
   retainedAggregateRemovalRequestSchema,
   retainedAggregateCheckRequestSchema,
+  maintenanceBrowseSchema,
+  maintenanceCommandSchema,
+  maintenancePlanSchema,
 } from '@xtea/model';
 import { LegacyImportError, exportLegacyDocument } from '@xtea/legacy-import';
 import { projectAssetRoutes } from './project-assets';
@@ -1244,6 +1247,20 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       return c.json(store.getContent(c.req.param('id'), path));
     })
     .get('/api/projects/:id/legacy', (c) => c.json({ bundle: store.legacy(c.req.param('id')) }))
+    .get('/api/projects/:id/maintenance/tables', (c) =>
+      c.json(store.maintenanceTables(c.req.param('id'))),
+    )
+    .post('/api/projects/:id/maintenance/browse', jsonBody(maintenanceBrowseSchema), (c) =>
+      c.json(store.maintenanceBrowse(c.req.param('id'), c.req.valid('json'))),
+    )
+    .post('/api/projects/:id/maintenance/preview', jsonBody(maintenancePlanSchema), (c) =>
+      c.json(store.maintenancePreview(c.req.param('id'), c.req.valid('json'))),
+    )
+    .post('/api/projects/:id/maintenance/commit', jsonBody(maintenanceCommandSchema), (c) => {
+      if (!ownerSessions.isCurrent(c.get('principal')))
+        throw new StorageError('認証セッションが終了しました。', 401);
+      return c.json(store.maintenanceCommand(c.req.param('id'), c.req.valid('json')));
+    })
     .get('/api/projects/:id/sql/databases', (c) =>
       c.json(store.consoleDatabases(c.req.param('id'))),
     )

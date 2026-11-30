@@ -90,6 +90,13 @@ import {
 import { ConsoleProcessError, runConsoleProcess, type ConsoleModule } from './sql-console-process';
 import type { ConsoleResult } from './sql-console-statement';
 import {
+  maintenanceBrowse,
+  maintenanceCommand,
+  maintenancePreview,
+  maintenanceTables,
+} from './table-maintenance';
+import type { MaintenanceBrowse, MaintenanceCommand, MaintenancePlan } from '@xtea/model';
+import {
   existsSync,
   mkdirSync,
   readFileSync,
@@ -1543,6 +1550,33 @@ export class ProjectStore {
     return this.withApplication(id, (db, initial) =>
       saveApplication(db, initial, revision, definition),
     );
+  }
+  maintenanceTables(id: string) {
+    return this.withApplication(id, maintenanceTables, false, false);
+  }
+  maintenanceBrowse(id: string, input: MaintenanceBrowse) {
+    return this.withApplication(id, (db) => maintenanceBrowse(db, input), false, false);
+  }
+  maintenancePreview(id: string, input: MaintenancePlan) {
+    return this.withApplication(id, (db) => maintenancePreview(db, input), false, false);
+  }
+  maintenanceCommand(id: string, input: MaintenanceCommand) {
+    const result = this.withApplication(id, (db) => maintenanceCommand(db, input), false, false);
+    if (result.changed || input.operation === 'compact') {
+      try {
+        try {
+          this.invalidateListingCache(id);
+        } finally {
+          this.closeAggregateFrames(id);
+        }
+      } catch {
+        throw new StorageError(
+          '保守は確定しましたが保持中の画面を終了できませんでした。再実行せずデータを確認してください。',
+          503,
+        );
+      }
+    }
+    return result;
   }
   consoleDatabases(id: string) {
     return this.withApplication(id, (db) => consoleDatabases(db), false, false);

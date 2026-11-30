@@ -1,0 +1,623 @@
+import { useState } from 'react';
+import type {
+  MaintenanceBrowse,
+  MaintenanceCommand,
+  MaintenancePlan,
+  MaintenanceTarget,
+  RecordValues,
+} from '@xtea/model';
+import { api, errorMessage, readResponse } from './api';
+
+const routes = api.api.projects[':id'].maintenance;
+const listTables = (id: string) => routes.tables.$get({ param: { id } }).then(readResponse);
+const readRows = (id: string, json: MaintenanceBrowse) =>
+  routes.browse.$post({ param: { id }, json }).then(readResponse);
+const readPlan = (id: string, json: MaintenancePlan) =>
+  routes.preview.$post({ param: { id }, json }).then(readResponse);
+type Tables = Awaited<ReturnType<typeof listTables>>;
+type Browse = Awaited<ReturnType<typeof readRows>>;
+type Row = Browse['rows'][number];
+const show = (value: string | null) =>
+  value === null ? <i>NULL</i> : value === '' ? <i>空文字</i> : value;
+const showKey = (key: RecordValues | null) =>
+  key === null
+    ? '—'
+    : Object.entries(key)
+        .map(([id, value]) => `${id}=${value ?? 'NULL'}`)
+        .join(', ');
+
+export function TableMaintenance({ project, disabled }: { project: string; disabled: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [tables, setTables] = useState<Tables>();
+  const [selected, setSelected] = useState('');
+  async function load() {
+    setOpen(true);
+    setPending(true);
+    setError('');
+    setTables(undefined);
+    try {
+      const result = await listTables(project);
+      setTables(result);
+      setSelected(result.tables.find((table) => !table.readOnly)?.id ?? '');
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <section aria-label="テーブルデータ保守">
+      <button
+        className="button secondary"
+        disabled={disabled || pending}
+        onClick={() => (open ? setOpen(false) : void load())}
+      >
+        テーブルデータ保守{open ? 'を閉じる（未確定の入力を破棄）' : 'を開く'}
+      </button>
+      {open && (
+        <fieldset disabled={disabled || pending}>
+          <legend>適用済みテーブルのデータ保守</legend>
+          <p>
+            適用済みの主DBを直接更新します。業務ルールや設計上の関連検査は実行されません。設計の保存・取消とは独立しています。
+          </p>
+          {error && <p role="alert">{error}</p>}
+          {tables && (
+            <>
+              <label>
+                保守対象テーブル{' '}
+                <select value={selected} onChange={(e) => setSelected(e.target.value)}>
+                  <option value="">選択してください</option>
+                  {tables.tables.map((table) => (
+                    <option key={table.id} value={table.id} disabled={table.readOnly}>
+                      {table.name} ({table.id}){table.readOnly ? ' — サブDB（保守未対応）' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p>
+                使用する適用済み文書: {tables.document}。対象表の切替は未確定の入力を破棄します。
+              </p>
+              {selected && (
+                <MaintenanceRows
+                  key={selected}
+                  project={project}
+                  setPending={setPending}
+                  target={{
+                    document: tables.document,
+                    table: selected,
+                    definitionRevision: tables.revision,
+                  }}
+                />
+              )}
+            </>
+          )}
+        </fieldset>
+      )}
+    </section>
+  );
+}
+
+type Query = Pick<MaintenanceBrowse, 'filter' | 'order'>;
+const empty: Query = { filter: [], order: [] };
+type Draft = { operation: 'create' | 'update' | 'delete'; row?: Row; values: RecordValues };
+function MaintenanceRows({
+  project,
+  target,
+  setPending,
+}: {
+  project: string;
+  target: MaintenanceTarget;
+  setPending: (pending: boolean) => void;
+}) {
+  const [data, setData] = useState<Browse>();
+  const [draft, setDraft] = useState<Draft>();
+  const [selected, setSelected] = useState<Row>();
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [offset, setOffset] = useState(0);
+  const [applied, setApplied] = useState<Query>(empty);
+  const [sortField, setSortField] = useState('');
+  const [direction, setDirection] = useState<'asc' | 'desc'>('asc');
+  const [filterField, setFilterField] = useState('');
+  const [filterValue, setFilterValue] = useState('');
+  const [filterNull, setFilterNull] = useState(false);
+  const [rangeStart, setRangeStart] = useState('1');
+  const [rangeCount, setRangeCount] = useState('1');
+  const [numberField, setNumberField] = useState('');
+  const [numberStart, setNumberStart] = useState('1');
+  const [step, setStep] = useState('1');
+  const [plan, setPlan] = useState<{
+    input: MaintenancePlan;
+    view: Awaited<ReturnType<typeof readPlan>>;
+  }>();
+  const [compact, setCompact] = useState(false);
+  const [ids, setIds] = useState(false);
+  const [history, setHistory] = useState(false);
+  const query: Query = {
+    filter: filterField ? [{ field: filterField, value: filterNull ? null : filterValue }] : [],
+    order: sortField ? [{ field: sortField, direction }] : [],
+  };
+  async function run(work: () => Promise<void>) {
+    setPending(true);
+    setError('');
+    setNotice('');
+    try {
+      await work();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setPending(false);
+    }
+  }
+  async function browse(next: number, query: Query) {
+    setPlan(undefined);
+    const result = await readRows(project, { ...target, ...query, offset: next });
+    setData(result);
+    setApplied(query);
+    setOffset(next);
+    setSelected(undefined);
+  }
+  async function commit(input: MaintenanceCommand) {
+    const result = await routes.commit
+      .$post({ param: { id: project }, json: input })
+      .then(readResponse);
+    setDraft(undefined);
+    setCompact(false);
+    setPlan(undefined);
+    setSelected(undefined);
+    setNotice(
+      result.reclaimedBytes === null
+        ? `${result.changed} 件を確定しました。`
+        : `圧縮しました。解放: ${result.reclaimedBytes} bytes`,
+    );
+    try {
+      await browse(offset, applied);
+    } catch (err) {
+      setData(undefined);
+      setError('確定後の再一覧に失敗しました: ' + errorMessage(err));
+    }
+  }
+  function save() {
+    if (!draft) return;
+    if (draft.operation === 'create')
+      return commit({ ...target, operation: 'create', values: draft.values });
+    const { key, revision } = draft.row!;
+    return commit(
+      draft.operation === 'update'
+        ? { ...target, operation: 'update', key, revision, values: draft.values }
+        : { ...target, operation: 'delete', key, revision },
+    );
+  }
+  async function inspect() {
+    setPlan(undefined);
+    const input = {
+      ...target,
+      ...query,
+      range: { offset: Number(rangeStart) - 1, count: Number(rangeCount) },
+      numbering: numberField ? { field: numberField, start: numberStart, step } : undefined,
+    };
+    setPlan({ input, view: await readPlan(project, input) });
+  }
+  const name = (field: Browse['fields'][number]) => (ids ? field.id : field.name || field.id);
+  const openDraft = (operation: Draft['operation']) => {
+    setError('');
+    setNotice('');
+    setPlan(undefined);
+    setDraft({
+      operation,
+      row: selected,
+      values:
+        operation === 'create'
+          ? Object.fromEntries(
+              (data?.fields ?? [])
+                .filter((f) => f.editable)
+                .map((f) => [f.id, f.nullable && !f.key ? null : '']),
+            )
+          : {},
+    });
+  };
+  const comparable = data?.fields.filter((f) => !['TIMETZ', 'TIMESTAMPTZ'].includes(f.type)) ?? [];
+  const previewKeys = plan?.view.entries ?? [];
+  return (
+    <fieldset>
+      <legend>
+        {target.table}（適用版 {target.definitionRevision}）
+      </legend>
+      <fieldset disabled={!!draft || compact}>
+        <legend>絞り込み・一覧</legend>
+        {data && (
+          <>
+            <label>
+              絞り込み項目{' '}
+              <select
+                value={filterField}
+                onChange={(e) => {
+                  setFilterField(e.target.value);
+                  setPlan(undefined);
+                }}
+              >
+                <option value="">なし</option>
+                {comparable.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {name(f)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              一致する値{' '}
+              <input
+                value={filterValue}
+                disabled={!filterField || filterNull}
+                onChange={(e) => {
+                  setFilterValue(e.target.value);
+                  setPlan(undefined);
+                }}
+              />
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={filterNull}
+                disabled={!filterField}
+                onChange={(e) => {
+                  setFilterNull(e.target.checked);
+                  setPlan(undefined);
+                }}
+              />{' '}
+              NULLに一致
+            </label>
+          </>
+        )}
+        <button className="button secondary" onClick={() => void run(() => browse(0, query))}>
+          保守データを一覧
+        </button>
+        {data && (
+          <>
+            <button className="button secondary" onClick={() => setIds(!ids)}>
+              項目名⇔ID
+            </button>
+            {data.omitted.length > 0 && <p>非表示（仮想・バイナリ）: {data.omitted.join(', ')}</p>}
+            <div style={{ overflowX: 'auto' }}>
+              <table aria-label="保守データ一覧">
+                <thead>
+                  <tr>
+                    <th>選択</th>
+                    {data.fields.map((f) => (
+                      <th
+                        key={f.id}
+                        aria-sort={
+                          applied.order[0]?.field === f.id
+                            ? applied.order[0].direction === 'asc'
+                              ? 'ascending'
+                              : 'descending'
+                            : undefined
+                        }
+                      >
+                        {comparable.includes(f) ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next =
+                                sortField === f.id && direction === 'asc' ? 'desc' : 'asc';
+                              setSortField(f.id);
+                              setDirection(next);
+                              void run(() =>
+                                browse(0, { ...query, order: [{ field: f.id, direction: next }] }),
+                              );
+                            }}
+                          >
+                            {name(f)}
+                          </button>
+                        ) : (
+                          name(f)
+                        )}{' '}
+                        {f.key ? '(PK)' : ''}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.rows.map((row, i) => (
+                    <tr key={row.revision}>
+                      <td>
+                        <button
+                          type="button"
+                          aria-pressed={row === selected}
+                          onClick={() => setSelected(row)}
+                        >
+                          行 {offset + i + 1} を選択
+                        </button>
+                      </td>
+                      {data.fields.map((f) => (
+                        <td key={f.id} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                          {show(row.values[f.id] ?? null)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {!data.rows.length && <p>該当する行がありません。</p>}
+            <button
+              className="button secondary"
+              disabled={offset === 0}
+              onClick={() => void run(() => browse(Math.max(0, offset - data.pageSize), applied))}
+            >
+              前のページ
+            </button>
+            <button
+              className="button secondary"
+              disabled={!data.more || offset + data.pageSize > 100000}
+              onClick={() => void run(() => browse(offset + data.pageSize, applied))}
+            >
+              次のページ
+            </button>
+            <button className="button secondary" onClick={() => openDraft('create')}>
+              追加モード
+            </button>
+            <button
+              className="button secondary"
+              disabled={!selected}
+              onClick={() => openDraft('update')}
+            >
+              編集モード
+            </button>
+            <button
+              className="button secondary"
+              disabled={!selected}
+              onClick={() => openDraft('delete')}
+            >
+              削除モード
+            </button>
+          </>
+        )}
+      </fieldset>
+      {draft && data && (
+        <fieldset>
+          <legend>{draft.operation === 'create' ? '新しい行' : showKey(draft.row!.key)}</legend>
+          {draft.operation === 'delete' ? (
+            <p>この行を削除します。コミット前はデータは変更されません。</p>
+          ) : (
+            data.fields.map((f) => {
+              const value = Object.hasOwn(draft.values, f.id)
+                ? draft.values[f.id]!
+                : (draft.row?.values[f.id] ?? null);
+              const locked = !f.editable || (f.key && draft.operation !== 'create');
+              const change = (next: string | null) =>
+                setDraft({ ...draft, values: { ...draft.values, [f.id]: next } });
+              return (
+                <div key={f.id}>
+                  <label>
+                    {name(f)} ({f.type}){' '}
+                    <textarea
+                      aria-label={`入力 ${f.id}`}
+                      rows={1}
+                      disabled={locked || value === null}
+                      value={value ?? ''}
+                      onChange={(e) => change(e.target.value)}
+                    />
+                  </label>
+                  {f.nullable && !f.key && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        aria-label={`${f.id} をNULLにする`}
+                        checked={value === null}
+                        disabled={locked}
+                        onChange={(e) => change(e.target.checked ? null : '')}
+                      />{' '}
+                      NULL
+                    </label>
+                  )}
+                </div>
+              );
+            })
+          )}
+          <button
+            className="button primary"
+            disabled={draft.operation === 'update' && !Object.keys(draft.values).length}
+            onClick={() =>
+              void run(async () => {
+                await save();
+              })
+            }
+          >
+            保守をコミット
+          </button>
+          <button
+            className="button secondary"
+            onClick={() => {
+              setDraft(undefined);
+              setError('');
+            }}
+          >
+            保守入力を取消
+          </button>
+        </fieldset>
+      )}
+      {data && (
+        <fieldset disabled={!!draft || compact} onChange={() => setPlan(undefined)}>
+          <legend>並べ替え・再採番の範囲確認</legend>
+          <label>
+            並べ替え項目{' '}
+            <select value={sortField} onChange={(e) => setSortField(e.target.value)}>
+              <option value="">一次キー順</option>
+              {comparable.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {name(f)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            並べ替え方向{' '}
+            <select
+              value={direction}
+              onChange={(e) => setDirection(e.target.value === 'desc' ? 'desc' : 'asc')}
+            >
+              <option value="asc">昇順</option>
+              <option value="desc">降順</option>
+            </select>
+          </label>
+          <label>
+            開始行{' '}
+            <input
+              type="number"
+              min="1"
+              value={rangeStart}
+              onChange={(e) => setRangeStart(e.target.value)}
+            />
+          </label>
+          <label>
+            行数{' '}
+            <input
+              type="number"
+              min="1"
+              max="100"
+              value={rangeCount}
+              onChange={(e) => setRangeCount(e.target.value)}
+            />
+          </label>
+          <label>
+            再採番項目{' '}
+            <select value={numberField} onChange={(e) => setNumberField(e.target.value)}>
+              <option value="">なし（表示順のみ）</option>
+              {data.fields
+                .filter((f) => f.key && ['SMALLINT', 'INTEGER', 'BIGINT'].includes(f.type))
+                .map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {name(f)}
+                  </option>
+                ))}
+            </select>
+          </label>
+          {numberField && (
+            <>
+              <label>
+                開始番号{' '}
+                <input
+                  inputMode="numeric"
+                  value={numberStart}
+                  onChange={(e) => setNumberStart(e.target.value)}
+                />
+              </label>
+              <label>
+                増分{' '}
+                <input inputMode="numeric" value={step} onChange={(e) => setStep(e.target.value)} />
+              </label>
+            </>
+          )}
+          <button className="button secondary" onClick={() => void run(inspect)}>
+            選択範囲を確認
+          </button>
+          {plan && (
+            <>
+              <table aria-label="選択範囲の確認">
+                <thead>
+                  <tr>
+                    <th>行番号</th>
+                    <th>現在のキー</th>
+                    <th>提案キー</th>
+                    <th>競合</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewKeys.map((entry) => (
+                    <tr key={entry.position}>
+                      <td>{entry.position}</td>
+                      <td>{showKey(entry.before)}</td>
+                      <td>{showKey(entry.after)}</td>
+                      <td>{entry.conflict ? '既存キーと競合' : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {plan.input.numbering ? (
+                <button
+                  className="button primary"
+                  disabled={previewKeys.some((entry) => entry.conflict)}
+                  onClick={() => {
+                    const numbering = plan.input.numbering!;
+                    void run(() =>
+                      commit({
+                        ...plan.input,
+                        numbering,
+                        operation: 'renumber',
+                        preview: plan.view.token,
+                      }),
+                    );
+                  }}
+                >
+                  確認した再採番を確定
+                </button>
+              ) : (
+                <button
+                  className="button secondary"
+                  onClick={() => void run(() => browse(0, query))}
+                >
+                  確認した並べ替えで一覧
+                </button>
+              )}
+              <button className="button secondary" onClick={() => setPlan(undefined)}>
+                範囲確認を取消
+              </button>
+            </>
+          )}
+        </fieldset>
+      )}
+      {data && (
+        <>
+          <button
+            className="button secondary"
+            disabled={!!draft || compact}
+            onClick={() => {
+              setCompact(true);
+              setPlan(undefined);
+            }}
+          >
+            圧縮を確認
+          </button>
+          {compact && (
+            <p>
+              SQLiteでは選択表だけでなく主DB全体を圧縮します（32MiBまで）。論理データは変更しません。{' '}
+              <button
+                className="button primary"
+                onClick={() =>
+                  void run(() => commit({ ...target, operation: 'compact', confirmed: true }))
+                }
+              >
+                主DBを圧縮
+              </button>
+              <button className="button secondary" onClick={() => setCompact(false)}>
+                圧縮を取消
+              </button>
+            </p>
+          )}
+          <button className="button secondary" onClick={() => setHistory(!history)}>
+            保守操作ログ{history ? 'を閉じる' : 'を表示'}
+          </button>
+          {history && (
+            <div>
+              <p>
+                この表の確定済み保守更新（最大20件）。Driverの読取・業務操作ログではありません。
+              </p>
+              <ul aria-label="保守操作ログ">
+                {data.history.map((item, i) => (
+                  <li key={i}>
+                    {item.at} {item.operation}: {showKey(item.before)} → {showKey(item.after)}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+    </fieldset>
+  );
+}
