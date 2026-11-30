@@ -81,6 +81,11 @@ export type WorkspaceOperatorResult = Exclude<
 >;
 const trackedOperator = Symbol('workspace tracked TableOperator');
 const generatedWrite = Symbol('workspace generated write');
+const externalDetail = Symbol('workspace external detail number');
+
+export function workspaceExternalDetail(db: DatabaseSync, table: ModelTable, values: RecordValues) {
+  return (db as Partial<SqliteWorkspaceView>)[externalDetail]?.(table, values);
+}
 const generatedRecordWrite = Symbol('workspace generated record write');
 type GeneratedRecord = {
   physical: string;
@@ -116,6 +121,7 @@ export type SqliteWorkspaceView = DatabaseSync &
     execute: (command: WorkspaceOperator) => WorkspaceOperatorResult;
     [trackedOperator]: (command: WorkspaceOperator) => WorkspaceOperatorResult;
     [generatedWrite]: <T>(target: string, run: () => T) => T;
+    [externalDetail]: (table: ModelTable, values: RecordValues) => string;
     [generatedRecordWrite]: <T>(record: GeneratedRecord, run: (db: DatabaseSync) => T) => T;
     [workspaceReadDependency]: <T>(
       table: ModelTable,
@@ -764,6 +770,16 @@ export class WorkspaceImage {
           this.#versionReads.set(key, { document, tableId, recordKey, token: baseline });
           return token;
         },
+        [externalDetail]: (table: ModelTable, values: RecordValues) => {
+          check();
+          try {
+            const target = externalTarget(this.local, this.document, table);
+            if (!target) return externalFailure('TableEvaluator: PostgreSQLの明細表がありません。');
+            return this.#externalWriter(false).nextDetail(target, values);
+          } catch (error) {
+            throw terminalHostError(error);
+          }
+        },
         [columnExists]: (physical: string, column: string) => {
           check();
           if (!this.#business.has(physical))
@@ -852,6 +868,19 @@ export class WorkspaceImage {
     return dependencies.length ? dependencies : undefined;
   }
 
+  #externalWriter(root: boolean) {
+    if (
+      (!root && !this.#savepointScopes.size) ||
+      this.#scopes.length !== this.#savepointScopes.size ||
+      [...this.#savepointScopes.values()].some((scope) => !scope.external)
+    )
+      return externalFailure(
+        'TableOperator: PostgreSQL更新には対応する実行の共有取引が必要です（未対応の保存点）。',
+      );
+    this.#full = true;
+    return (this.#external ??= new ExternalOperatorEpoch(this.local, this.document));
+  }
+
   execute(command: WorkspaceOperator, generatedTarget?: string, root = false) {
     const external =
       isWorkspaceWrite(command) &&
@@ -864,18 +893,9 @@ export class WorkspaceImage {
       try {
         const target = externalTarget(this.local, this.document, external);
         if (target) {
-          if (
-            (!root && !this.#savepointScopes.size) ||
-            this.#scopes.length !== this.#savepointScopes.size ||
-            [...this.#savepointScopes.values()].some((scope) => !scope.external) ||
-            command.statement?.replay ||
-            generatedTarget
-          )
-            externalFailure(
-              'TableOperator: PostgreSQL更新には対応する実行の共有取引が必要です（未対応の保存点や独立取引では更新できません）。',
-            );
-          this.#full = true;
-          return (this.#external ??= new ExternalOperatorEpoch(this.local, this.document)).write(
+          if (command.statement?.replay || generatedTarget)
+            externalFailure('TableOperator: PostgreSQL更新の再実行または生成SQLは未対応です。');
+          return this.#externalWriter(root).write(
             target,
             command.input,
             command.functionId,

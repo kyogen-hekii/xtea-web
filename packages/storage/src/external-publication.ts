@@ -50,7 +50,10 @@ function pending(path: string) {
   if (!existsSync(join(path, journalName))) return [];
   return journal(
     path,
-    (db) => db.prepare('SELECT gid,document,connection,endpoint FROM intents').all() as Intent[],
+    (db) =>
+      db
+        .prepare('SELECT gid,document,connection,endpoint FROM intents ORDER BY rowid')
+        .all() as Intent[],
   );
 }
 function settle(db: DatabaseSync, connection: ExternalConnection, intent: Intent, commit: boolean) {

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { newDocument, newField, newFunction, newTable } from '@xtea/model';
 import { expect, test } from './support/owner-test';
 import { e2eDataRoot } from './support/data-root';
-import { pressFocused, settled } from './support/settle';
+import { pressFocused, reloadSettled, settled } from './support/settle';
 
 test('owner sees distinct dialect/binding states and an unassigned publish error without exposing server credentials', async ({
   page,
@@ -156,6 +156,70 @@ test('PostgreSQL secondary-key Apply preserves refusal and requires confirmed fr
   await expect(dialog.getByRole('alert')).toContainText(
     '差分確認後にPostgreSQL構造が変更されました。',
   );
+});
+
+test('Editor saves and reloads a correlated FixedWhere on a PostgreSQL reference without a live binding', async ({
+  page,
+}) => {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'External reference' } })
+  ).json();
+  const path = '/api/projects/' + project.id;
+  const doc = newDocument('runtime', 'ReferenceSystem', 'Reference system');
+  const physicalId = { ...newField('ID', 'ID'), type: 'INTEGER', size: 10, nullable: false };
+  const make = (id: string) => {
+    const table = newTable(id, id);
+    table.fields = [structuredClone(physicalId)];
+    table.keys = [{ type: 'PK', fields: ['ID'] }];
+    return table;
+  };
+  const request = make('REQUEST');
+  const catalog = make('CATALOG');
+  const permissions = make('PERMISSIONS');
+  request.references = [
+    {
+      id: 'choice',
+      target: catalog.id,
+      alias: 'choice',
+      fields: ['ID'],
+      targetFields: ['ID'],
+      displayFields: ['ID'],
+      enforce: true,
+      attributes: {},
+    },
+  ];
+  for (const table of [catalog, permissions]) table.attributes.DB = 'EXTERNAL';
+  doc.editorSystem!.subDBs = [
+    { id: 'EXTERNAL', attributes: { ID: 'EXTERNAL', Name: 'jdbc:postgresql:' } },
+  ];
+  doc.tables = [request, catalog, permissions];
+  doc.functions = [newFunction('EditRequest', request, 'XF200')];
+  expect(
+    (
+      await page.request.put(path + '/application', {
+        data: { revision: 0, definition: { formatVersion: 2, documents: [doc], mappings: [] } },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/editor');
+  await page.getByText('キー・参照を編集', { exact: true }).click();
+  await page.getByLabel('キー・参照のテーブル').selectOption(request.id);
+  const predicate = 'EXISTS (SELECT 1 FROM PERMISSIONS p WHERE p.ID=CATALOG.ID)';
+  await page.getByLabel('参照の固定条件', { exact: true }).fill(predicate);
+  await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+  await settled(page);
+  await expect
+    .poll(async () => {
+      const state = await (await page.request.get(path + '/application')).json();
+      return state.definition.documents[0].tables.find(
+        ({ id }: { id: string }) => id === request.id,
+      ).references[0].attributes.FixedWhere;
+    })
+    .toBe(predicate);
+  await reloadSettled(page);
+  await page.getByText('キー・参照を編集', { exact: true }).click();
+  await page.getByLabel('キー・参照のテーブル').selectOption(request.id);
+  await expect(page.getByLabel('参照の固定条件', { exact: true })).toHaveValue(predicate);
 });
 
 test('a PostgreSQL repair suggestion changes only the draft and requires a new preview', async ({

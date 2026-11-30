@@ -9,7 +9,7 @@ import { physicalTable, quoteIdentifier } from './application-store';
 import { credentialSqlRules, credentialSqlColumns } from './connection-sql-policy';
 import { StorageError } from './errors';
 import { resolveSubDbTable } from './subdb';
-import { externalRows, externalTarget } from './external-database';
+import { externalRows, externalTarget, type ExternalPredicate } from './external-database';
 
 function protectedColumns(db: DatabaseSync, document: ModelDocument, table: ModelTable) {
   return new Set(credentialSqlColumns(db, document.id, table.id));
@@ -145,6 +145,7 @@ export function externalReferenceRows(
       sql: string;
       params: readonly import('node:sqlite').SQLInputValue[];
       alias?: string;
+      postgres?: ExternalPredicate;
     };
   },
 ) {
@@ -173,6 +174,7 @@ export function externalReferenceRows(
     ...options,
     fields: selected,
     limit: predicate?.sql ? 10001 : options.limit,
+    compiledPredicate: predicate?.postgres,
   }).map((row): Record<string, SQLOutputValue> =>
     Object.fromEntries(
       Object.entries(row).map(([id, value]) => [

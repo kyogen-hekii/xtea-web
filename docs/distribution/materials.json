@@ -9019,6 +9019,11 @@
       ],
       "change": "Server-side PostgreSQL adapter and external database support; no verbatim original code."
     },
+    "packages/storage/src/external-reference-sql.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Table.HTML"],
+      "change": "Project-authored lowering of scoped, same-binding correlated predicates; no verbatim source."
+    },
     "packages/storage/src/external-write-sql.ts": {
       "classification": "project-authored",
       "originals": ["driver/help/Instance.HTML", "driver/help/Session.HTML"],

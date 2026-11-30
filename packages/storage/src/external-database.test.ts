@@ -21,6 +21,7 @@ import {
   type ExternalRow,
 } from './external-database';
 import { inspectExternalSchema } from './external-schema';
+import { ExternalOperatorEpoch } from './external-operator';
 import {
   externalPublicationPending,
   externalPublicationToken,
@@ -144,9 +145,21 @@ function setup() {
           ...(lookup.fields.some(({ id }) => id === 'AMOUNT')
             ? [{ name: 'Price', type: 'numeric(26,5)', required: false }]
             : []),
+          ...lookup.fields
+            .filter(({ type }) => ['INTEGER', 'DATE', 'TIMESTAMP'].includes(type))
+            .map(({ id, type, attributes, nullable }) => ({
+              name: attributes.PhysicalID || id,
+              type: type === 'TIMESTAMP' ? 'timestamp without time zone' : type.toLowerCase(),
+              required: !nullable,
+            })),
         ]);
       if (sql.includes('pg_catalog.pg_index')) return result(fixtures.uniqueIndexes);
-      if (sql.includes('pg_catalog.pg_constraint')) return result([{ name: 'region code' }]);
+      if (sql.includes('pg_catalog.pg_constraint'))
+        return result(
+          lookup.keys[0]!.fields.map((id) => ({
+            name: lookup.fields.find((field) => field.id === id)?.attributes.PhysicalID || id,
+          })),
+        );
       if (sql.includes('relhastriggers') && sql.includes(' AS ok')) return result([{ ok: true }]);
       if (sql.includes('pg_catalog.pg_class'))
         return result(exists ? [{ kind: 'r', safe_alter: true }] : []);
@@ -165,13 +178,28 @@ function setup() {
         const rows = fixtures.txRows!.filter((item) =>
           nullLabel ? item.LABEL === null : item[column] === params[0],
         );
+        const line = lookup.fields.find(({ id }) => id === 'LINE');
+        if (line) {
+          return result(
+            rows
+              .filter((row) => String(row.LINE) === String(params[1]))
+              .map((row) => {
+                row.LABEL = String(params[2]);
+                row.REV = Number(params[3]);
+                return row;
+              }),
+          );
+        }
         for (const row of rows) row.LABEL = String(params[nullLabel ? 0 : 1]);
         return result(rows);
       } else if (sql.startsWith('INSERT INTO ')) {
         const fields = lookup.fields.map(({ id }) => id);
         const rows = Array.from({ length: params.length / fields.length }, (_, row) =>
           Object.fromEntries(
-            fields.map((id, i) => [id, params[row * fields.length + i] as ExternalRow[string]]),
+            fields.map((id, i) => {
+              const value = params[row * fields.length + i] as ExternalRow[string];
+              return [id, typeof value === 'bigint' ? Number(value) : value];
+            }),
           ),
         );
         fixtures.txRows!.push(...rows);
@@ -201,6 +229,11 @@ function setup() {
       } else if (sql === 'ROLLBACK' && !fixtures.prepared) {
         fixtures.work = false;
         fixtures.txRows = undefined;
+      } else if (sql.startsWith('SELECT MAX(')) {
+        const list = fixtures.txRows!.filter(({ REGION }) => REGION === params[0]);
+        return result([
+          { last: list.length ? Math.max(...list.map(({ LINE }) => Number(LINE))) : null },
+        ]);
       } else if (sql.startsWith('SELECT ')) {
         const rows = (tx ? (fixtures.txRows ?? fixtures.rows) : fixtures.rows).filter(
           (row) =>
@@ -208,7 +241,11 @@ function setup() {
               ? row.LABEL === null
               : !params.length ||
                 params[0] === row[/WHERE "LABEL"\s*=/.test(sql) ? 'LABEL' : 'REGION']) &&
-            (!sql.includes('NOT ("region code" = $2)') || params[1] !== row.REGION),
+            (!sql.includes('NOT ("region code" = $2)') || params[1] !== row.REGION) &&
+            (!sql.includes('NOT ("region code" = $3 AND "line no" = $4)') ||
+              params[2] !== row.REGION ||
+              String(params[3]) !== String(row.LINE)) &&
+            (!/"line no"\s*=\s*\$2/.test(sql) || String(params[1]) === String(row.LINE)),
         );
         if (sql.startsWith('SELECT COUNT')) return result([{ n: String(rows.length) }]);
         return result(rows);
@@ -284,7 +321,8 @@ test('server-only binding, physical names, parameterized operators, aliases and 
     expect(() => validateReferences(f.db, f.doc, f.local, { REGION: 'EA' })).toThrow(
       /見つかりません/,
     );
-    f.local.references[0]!.attributes.FixedWhere = 'EXISTS (SELECT REGION FROM AVAILABLE)';
+    f.local.references[0]!.attributes.FixedWhere =
+      "EXISTS (SELECT REGION FROM AVAILABLE WHERE REGION = 'EA')";
     expect(() => validateReferences(f.db, f.doc, f.local, { REGION: 'EA' })).toThrow(
       /副問い合わせ|SQL unsupported/,
     );
@@ -322,6 +360,17 @@ test('R27 shares optional and required mapped candidates per request without sha
     expect(() => filterPromptLists(f.db, f.doc, f.local, f.list)).toThrow(/1000/);
     f.fixtures.rows = [{ LABEL: Uint8Array.from([65, 66]) }];
     expect(() => filterPromptLists(f.db, f.doc, f.local, f.list)).toThrow(/文字列に変換できません/);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('R27 refuses virtual SQL candidates before querying PostgreSQL', () => {
+  const f = setup();
+  try {
+    f.lookup.fields[1]!.virtual = true;
+    expect(() => filterPromptLists(f.db, f.doc, f.local, f.list)).toThrow(/仮想SQL、D8/);
+    expect(f.calls).toHaveLength(0);
   } finally {
     f.dispose();
   }
@@ -419,6 +468,64 @@ test('E08 rejects an external self-cycle and guards local deletes against rows i
       sql: expect.stringContaining('WHERE "region code" = $1'),
       params: ['SW'],
     });
+  } finally {
+    f.dispose();
+  }
+});
+
+test('E08 inbound deletion uses same-binding mapped JOIN and correlated EXISTS, refusing other bindings before lookup', () => {
+  const f = setup();
+  let matching = true;
+  f.fixtures.exists = true;
+  const ref = f.local.references.pop()!;
+  f.list.filters = [];
+  saveApplication(f.db, f.draft, 0, f.draft);
+  applyApplication(f.db, f.draft, 1, f.doc.id, f.path);
+  f.local.references.push(ref);
+  const supported = {
+    ...newField('TAG', 'Tag'),
+    type: 'INTEGER',
+    size: 10,
+    attributes: { PhysicalID: 'numeric tag' },
+  };
+  f.lookup.fields.push(supported);
+  const permits = newTable('PERMITS', 'Permits');
+  permits.attributes = { ...f.lookup.attributes, ModuleID: 'Permit Data' };
+  permits.fields = [supported];
+  const aliases = newTable('TAGSET', 'Tags');
+  aliases.attributes = { ...f.lookup.attributes, ModuleID: 'Tag Data' };
+  aliases.fields = [supported];
+  f.doc.tables.push(permits, aliases);
+  const calls: { sql: string; params: readonly SQLInputValue[] }[] = [];
+  bindExternalAdapter(f.db, {
+    query(connection, sql, params = [], tx) {
+      if (!sql.includes('EXISTS (SELECT 1 FROM'))
+        return f.adapter.query(connection, sql, params, tx);
+      calls.push({ sql, params });
+      return matching
+        ? { count: 1, rows: [{ REGION: 'EA', LABEL: 'East', TAG: 3 }] }
+        : { count: 0, rows: [] };
+    },
+  });
+  try {
+    const local = quoteIdentifier(physicalTable(f.db, f.doc.id, f.local.id));
+    f.db.prepare('INSERT INTO ' + local + ' (ID, REGION) VALUES (?, ?)').run('P1', 'EA');
+    f.local.references[0]!.attributes.FixedWhere =
+      'EXISTS (SELECT 1 FROM PERMITS p INNER JOIN TAGSET t ON t.TAG=p.TAG WHERE p.TAG=AVAILABLE.TAG AND t.TAG >= 2)';
+    preflightDeleteGraph(f.db, f.doc, f.lookup);
+    expect(() => guardDelete(f.db, f.doc, f.lookup, { REGION: 'EA' })).toThrow(/参照されている/);
+    expect(calls[0]).toMatchObject({ params: ['EA', 2n] });
+    const sql = calls[0]!.sql;
+    expect(sql).toMatch(
+      /FROM "Lookup Data"\."Permit Data" AS "xtea_pg_\d+" INNER JOIN "Lookup Data"\."Tag Data" AS "xtea_pg_\d+" ON/,
+    );
+    expect(sql).toContain('= "xtea_pg_root"."numeric tag"');
+    expect(sql).toContain('CAST($2 AS bigint)');
+    matching = false;
+    expect(() => guardDelete(f.db, f.doc, f.lookup, { REGION: 'EA' })).not.toThrow();
+    aliases.attributes.DB = '';
+    expect(() => preflightDeleteGraph(f.db, f.doc, f.lookup)).toThrow(/同じ接続/);
+    expect(calls).toHaveLength(2);
   } finally {
     f.dispose();
   }
@@ -663,6 +770,161 @@ test('workspace shares named writes, mirrors child cancellation without losing p
   }
 });
 
+test.each(['success', 'lost-prepare', 'lost-finalize'] as const)(
+  'S09 stages two runtime bindings, rolls back a child-only enlistment, and settles in ID order: %s',
+  (fault) => {
+    const f = setup();
+    const peer = setup();
+    const second = {
+      ...structuredClone(f.lookup),
+      id: 'SECOND',
+      attributes: { ...f.lookup.attributes, DB: 'Z_REMOTE' },
+    };
+    const peerConfig = { ...f.config, schema: 'Peer Schema' };
+    f.doc.tables.push(second);
+    f.doc.editorSystem!.subDBs.push({
+      id: 'Z_REMOTE',
+      attributes: { ID: 'Z_REMOTE', Name: 'jdbc:postgresql:' },
+    });
+    writeFileSync(
+      join(f.path, externalConfigFile),
+      JSON.stringify({ [f.doc.id]: { CATALOG: f.config, Z_REMOTE: peerConfig } }),
+      { mode: 0o600 },
+    );
+    const order: string[] = [];
+    const adapter: ExternalAdapter = {
+      query(connection, sql, params, tx) {
+        const isPeer = connection.schema === peerConfig.schema;
+        if (sql.startsWith('PREPARE TRANSACTION')) {
+          using journal = new DatabaseSync(join(f.path, 'external-recovery.sqlite3'), {
+            readOnly: true,
+          });
+          expect(journal.prepare('SELECT connection FROM intents ORDER BY rowid').all()).toEqual([
+            { connection: 'CATALOG' },
+            { connection: 'Z_REMOTE' },
+          ]);
+        }
+        if (/^(?:PREPARE TRANSACTION|COMMIT PREPARED|ROLLBACK PREPARED) /.test(sql))
+          order.push(`${sql.split(' ').slice(0, 2).join(' ')} ${isPeer ? 'Z_REMOTE' : 'CATALOG'}`);
+        return (isPeer ? peer.adapter : f.adapter).query(connection, sql, params, tx);
+      },
+    };
+    bindExternalAdapter(f.db, adapter);
+    const unbind = bindExternalProjectAdapter(f.path, adapter);
+    let port: SqliteSessionWorkspacePort | undefined;
+    try {
+      f.local.references = [];
+      f.list.filters = [];
+      f.fixtures.exists = peer.fixtures.exists = true;
+      saveApplication(f.db, f.draft, 0, f.draft);
+      applyApplication(f.db, f.draft, 1, f.doc.id, f.path);
+      port = new SqliteSessionWorkspacePort(join(f.path, 'data.sqlite3'), 'project');
+      const session = {
+        projectId: 'project',
+        sessionId: 'writer',
+        definitionId: f.doc.id,
+        definitionRevision: 1,
+      };
+      const owner = { session, ownerId: 'root' };
+      port.register(session, true);
+      const root = port.borrow(owner);
+      if (root.kind !== 'borrowed') throw Error('root admission failed');
+      const update = (table: string, label: string) => ({
+        functionId: f.fn.id,
+        input: {
+          operation: 'update',
+          table,
+          keys: [{ field: 'REGION', value: 'EA', prefix: '', postfix: '' }],
+          values: { LABEL: label },
+          fields: '',
+          order: '',
+          distinct: false,
+        },
+      });
+      // Enlist in reverse order; membership in a child is relative to its entry.
+      expect(root.borrow.view.execute(update(second.id, 'peer-root'))).toBe(1);
+      const child = port.borrow({ session, ownerId: 'nested' }, root.borrow);
+      if (child.kind !== 'borrowed') throw Error('child admission failed');
+      child.borrow.view.scope('savepoint', 'both', true);
+      expect(child.borrow.view.execute(update(f.lookup.id, 'first-child'))).toBe(1);
+      expect(child.borrow.view.execute(update(second.id, 'peer-child'))).toBe(1);
+      child.borrow.view.scope('rollback-to', 'both');
+      child.borrow.view.scope('release', 'both');
+      expect(f.fixtures.txRows).toBeUndefined();
+      expect(peer.fixtures.txRows?.[0]?.LABEL).toBe('peer-root');
+      const back = port.returnBorrow(child.borrow);
+      if (back.kind !== 'returned' || !back.parent) throw Error('workspace return failed');
+      const use = back.parent;
+      expect(use.view.execute(update(f.lookup.id, 'first-root'))).toBe(1);
+      expect(
+        use.view.execute({
+          functionId: f.fn.id,
+          input: {
+            operation: 'insert',
+            table: f.local.id,
+            values: { ID: 'P1', REGION: 'EA' },
+            keys: [],
+            fields: '',
+            order: '',
+            distinct: false,
+          },
+        }),
+      ).toBe(1);
+      peer.fixtures.failPrepare = fault === 'lost-prepare';
+      peer.fixtures.failCommit = fault === 'lost-finalize';
+      const command = {
+        ...owner,
+        use,
+        outputIds: [],
+        checkpointId: 'commit',
+        reason: 'explicit' as const,
+      };
+      const result = port.commit(command);
+      const prepare = ['PREPARE TRANSACTION CATALOG', 'PREPARE TRANSACTION Z_REMOTE'];
+      if (fault === 'lost-prepare') {
+        expect(result.kind).toBe('failed');
+        expect(port.commit(command).kind).toBe('failed');
+        expect(order).toEqual([
+          ...prepare,
+          'ROLLBACK PREPARED CATALOG',
+          'ROLLBACK PREPARED Z_REMOTE',
+        ]);
+        expect(f.db.prepare('SELECT count(*) AS n FROM xtea_app_history').get()?.n).toBe(0);
+        expect(f.fixtures.rows[0]?.LABEL).toBe('East');
+        expect(peer.fixtures.rows[0]?.LABEL).toBe('East');
+      } else {
+        if (result.kind !== 'committed') throw Error('checkpoint ' + result.kind);
+        expect(result.receipt.changedRows).toBe(3);
+        expect(order).toEqual(prepare);
+        expect(externalPublicationPending(f.db)).toBe(true);
+        const rebased = port.rebase({ use, receipt: result.receipt });
+        if (fault === 'lost-finalize') {
+          expect(rebased.kind).toBe('failed');
+          expect(externalPublicationPending(f.db)).toBe(true);
+          expect(peer.fixtures.rows[0]?.LABEL).toBe('East');
+          peer.fixtures.failCommit = false;
+          recoverExternalPublication(f.db, f.doc);
+        } else expect(rebased.kind).toBe('borrowed');
+        expect(order).toEqual([
+          ...prepare,
+          'COMMIT PREPARED CATALOG',
+          'COMMIT PREPARED Z_REMOTE',
+          ...(fault === 'lost-finalize' ? ['COMMIT PREPARED Z_REMOTE'] : []),
+        ]);
+        expect(f.fixtures.rows[0]?.LABEL).toBe('first-root');
+        expect(peer.fixtures.rows[0]?.LABEL).toBe('peer-root');
+        expect(f.db.prepare('SELECT count(*) AS n FROM xtea_app_history').get()?.n).toBe(3);
+      }
+      expect(externalPublicationPending(f.db)).toBe(false);
+    } finally {
+      port?.close();
+      unbind();
+      peer.dispose();
+      f.dispose();
+    }
+  },
+);
+
 test('XF000 Session operator commits local and PostgreSQL changes and cancellation discards the next epoch', async () => {
   const f = setup();
   const store = new ProjectStore(join(f.path, 'projects'));
@@ -853,6 +1115,157 @@ test('S07 stages one parameterized INSERT for an entire SQL tuple list, preservi
     expect((await start('BadPrices')).status).not.toBe('completed');
     expect(f.calls.slice(before).some(({ sql }) => /^(BEGIN|INSERT INTO )/.test(sql))).toBe(false);
     expect(f.fixtures.rows).toHaveLength(3);
+  } finally {
+    await store.closeExecutions();
+    unbind();
+    f.dispose();
+  }
+});
+
+test('S07 binds Derby temporal literals for mapped columns and refuses lossy PostgreSQL coercion before enlistment', () => {
+  const f = setup();
+  f.fixtures.exists = true;
+  f.local.references = [];
+  f.lookup.fields.push({
+    ...newField('STAMP', 'Stamp'),
+    type: 'TIMESTAMP',
+    attributes: { PhysicalID: 'sent at' },
+    nullable: true,
+  });
+  f.list.filters = [];
+  saveApplication(f.db, f.draft, 0, f.draft);
+  applyApplication(f.db, f.draft, 1, f.doc.id, f.path);
+  f.calls.length = 0;
+  const target = externalTarget(f.db, f.doc, f.lookup)!;
+  const epoch = new ExternalOperatorEpoch(f.db, f.doc);
+  const request = (stamp: string) => ({
+    operation: 'insert',
+    table: f.lookup.id,
+    keys: [],
+    fields: '',
+    order: '',
+    distinct: false,
+    sqlConstructor: true,
+    sqlText: `INSERT INTO AVAILABLE(REGION, LABEL, STAMP) VALUES ('XY', 'first', ${stamp})`,
+  });
+  f.db.exec('BEGIN');
+  try {
+    for (const text of [
+      "TIMESTAMP '2028-02-29 12:03:04.1234567'",
+      "'2028-02-29 12:03:04+09:00'",
+      "DATE '2028-02-29'",
+      "TIMESTAMP '2028-02-30 12:03:04'",
+    ])
+      expect(() => epoch.write(target, request(text), f.fn.id, false)).toThrow();
+    expect(f.calls).toHaveLength(0);
+    expect(
+      epoch.write(target, request("TIMESTAMP '2028-02-29 12:03:04.123456'"), f.fn.id, false),
+    ).toBe(1);
+    expect(f.calls.find(({ sql }) => sql.startsWith('INSERT INTO '))).toMatchObject({
+      sql: expect.stringContaining('"sent at") VALUES ($1, $2, $3)'),
+      params: ['XY', 'first', '2028-02-29 12:03:04.123456'],
+    });
+  } finally {
+    epoch.close();
+    f.db.exec('ROLLBACK');
+    f.dispose();
+  }
+});
+
+test('S08 allocates remote detail numbers within the epoch and owns a mapped counter (XF000 Evaluator)', async () => {
+  const f = setup();
+  const store = new ProjectStore(join(f.path, 'projects'));
+  store.enableSessionWorkspaceRoots();
+  const project = store.create({ name: 'Numbered remote detail' }).id;
+  const path = join(store.root, project);
+  writeFileSync(
+    join(path, externalConfigFile),
+    JSON.stringify({ [f.doc.id]: { CATALOG: f.config } }),
+    { mode: 0o600 },
+  );
+  const unbind = bindExternalProjectAdapter(path, f.adapter);
+  try {
+    f.fixtures.exists = true;
+    f.fixtures.rows = [{ REGION: 'EA', LINE: 4, LABEL: 'existing', REV: 7 }];
+    f.local.references = [];
+    f.list.filters = [];
+    const { id } = f.lookup;
+    f.lookup.attributes.DetailRowNumberAuto = 'T';
+    f.lookup.attributes.UpdateCounter = 'REV';
+    f.lookup.keys[0]!.fields.push('LINE');
+    f.lookup.fields.push(
+      {
+        ...newField('LINE', 'Line'),
+        type: 'INTEGER',
+        size: 10,
+        nullable: false,
+        attributes: { PhysicalID: 'line no' },
+      },
+      {
+        ...newField('REV', 'Revision'),
+        type: 'INTEGER',
+        size: 10,
+        nullable: false,
+        attributes: { PhysicalID: 'revision counter' },
+      },
+    );
+    f.doc.functions.push({
+      ...newFunction('NumberDetail', f.local, 'XF000'),
+      table: '',
+      fields: [],
+      columns: [],
+      filters: [],
+      scripts: [
+        {
+          id: 'Rule',
+          name: 'Rule',
+          event: 'execute',
+          phase: '',
+          attributes: {},
+          text: `
+      const ev=instance.createTableEvaluator('${id}');
+      ev.setValueOf('${id}_REGION','EA'); ev.setValueOf('${id}_LABEL','first');
+      if(ev.insert(true)!==0 || ev.insert(false)!==1 || Number(ev.getValueOf('${id}_LINE'))!==5)throw Error('first detail');
+      instance.rollback();
+      ev.clear(); ev.setValueOf('${id}_REGION','EA'); ev.setValueOf('${id}_LABEL','second');
+      if(ev.insert(false)!==1 || Number(ev.getValueOf('${id}_LINE'))!==5)throw Error('number reused after rollback');
+      ev.clear(); ev.addKeyValue('REGION','EA'); ev.addKeyValue('AND','LINE',5,'');
+      if(!ev.next())throw Error('next detail');
+      ev.setValueOf('${id}_LABEL','updated'); ev.setValueOf('${id}_REV',90);
+      if(ev.update(true)!==0 || ev.update(false)!==1)throw Error('detail update');
+      instance.commit();`,
+        },
+      ],
+    });
+    store.saveApplication(project, 0, f.draft);
+    store.applyApplication(project, 1, f.doc.id);
+    const start = f.calls.length;
+    const result = await store.startExecution(
+      project,
+      'NumberDetail',
+      { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+      'operator',
+    );
+    expect(result, result.errorDiagnostics?.join('\n')).toMatchObject({
+      status: 'completed',
+      commits: 1,
+    });
+    expect(
+      f.calls
+        .slice(start)
+        .filter(({ sql }) => sql.includes('SELECT MAX("line no")'))
+        .map(({ params, tx }) => [params, !!tx]),
+    ).toEqual([
+      [['EA'], true],
+      [['EA'], true],
+    ]);
+    expect(
+      f.calls.slice(start).filter(({ sql }) => /^(INSERT INTO|UPDATE ONLY) /.test(sql)),
+    ).toHaveLength(3);
+    expect(f.fixtures.rows).toEqual([
+      { REGION: 'EA', LINE: 4, LABEL: 'existing', REV: 7 },
+      { REGION: 'EA', LINE: 5, LABEL: 'updated', REV: 1 },
+    ]);
   } finally {
     await store.closeExecutions();
     unbind();

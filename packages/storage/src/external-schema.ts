@@ -59,6 +59,28 @@ function dataType(field: ModelField) {
   return undefined;
 }
 
+/** This lane owns only ordinary, modeled counter fields. Legacy implicit
+ * counter columns cannot be treated as user data or silently ignored. */
+export function externalEvaluatorCounter(table: ModelTable) {
+  const id = table.attributes.UpdateCounter || 'UPDCOUNTER';
+  if (id.toUpperCase() === '*NONE') return;
+  const field = table.fields.find((item) => item.id === id);
+  if (
+    !field ||
+    field.type !== 'INTEGER' ||
+    field.virtual ||
+    field.nullable ||
+    table.keys.some(({ fields }) => fields.includes(id)) ||
+    table.references.some(
+      ({ fields }) => fields.includes(id) || fields.includes(table.id + '.' + id),
+    )
+  )
+    return externalFailure(
+      table.id + ': PostgreSQL更新カウンターにはキー以外の必須INTEGER項目を定義してください。',
+    );
+  return id;
+}
+
 // Internal identity for the catalog snapshot that produced a preview row.
 // This deliberately isn't part of the public migration DTO.
 export const previewCatalogFingerprint = new WeakMap<object, string>();

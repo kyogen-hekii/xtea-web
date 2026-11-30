@@ -71,7 +71,7 @@ import {
   externalTarget,
   hasSQLiteSubDbBinding,
 } from './external-database';
-import { inspectExternalSchema } from './external-schema';
+import { externalEvaluatorCounter, inspectExternalSchema } from './external-schema';
 import { evaluatorDiagnostic } from './application-evaluator-diagnostic';
 import { evaluatorDetailRowNoID } from './application-evaluator-definition';
 import { onTransactionRollback } from './sqlite';
@@ -80,6 +80,7 @@ import {
   readWorkspaceVersion,
   withWorkspaceGeneratedWrite,
   workspaceColumnExists,
+  workspaceExternalDetail,
   type SqliteWorkspaceView,
 } from './sqlite-workspace-image';
 import { withWorkspaceReadDependency } from './sqlite-workspace-view';
@@ -707,13 +708,13 @@ export class TableEvaluators {
       if (
         !this.#transaction ||
         !target.connection.writable ||
-        table.attributes.UpdateCounter !== '*NONE' ||
-        table.attributes.DetailRowNumberAuto === 'T' ||
-        table.fields.some((field) => autoNumberId(field))
+        ((kind === 'insert' || kind === undefined) &&
+          table.fields.some((field) => autoNumberId(field)))
       )
         return externalFailure(
-          'TableEvaluator: PostgreSQL更新には共有取引と書込可能で採番・更新カウンターを使用しない表が必要です。',
+          'TableEvaluator: PostgreSQL更新には対応する共有書込取引が必要です。独立AUTO_NUMBERは未対応です。',
         );
+      externalEvaluatorCounter(table);
       const schema = inspectExternalSchema(target);
       if (
         !schema.safeForWrite ||
@@ -1133,7 +1134,10 @@ export class TableEvaluators {
             .map((field) => field.id)
             .concat(detail ? [detail] : [])
         : [];
-    let values = inputValues;
+    const counter = operation.external ? externalEvaluatorCounter(table) : undefined;
+    const supplied = { ...inputValues };
+    if (counter) delete supplied[counter];
+    let values = supplied;
     let before: RecordValues | null = null;
     if (kind !== 'insert') {
       if (!entry.current) throw new Error('更新・削除するレコードを先に取得してください。');
@@ -1160,8 +1164,9 @@ export class TableEvaluators {
     }
     try {
       if (kind !== 'delete') {
-        values = { ...inputValues, ...evaluatorNormalized(table, inputValues, auto) };
-        validateFieldChoices(this.db, this.document, table, values, auto);
+        const deferred = counter ? [...auto, counter] : auto;
+        values = { ...supplied, ...evaluatorNormalized(table, supplied, deferred) };
+        validateFieldChoices(this.db, this.document, table, values, deferred);
       }
       if (kind === 'delete') guardDelete(this.db, this.document, table, values);
       else {
@@ -1184,6 +1189,24 @@ export class TableEvaluators {
     }
     if (operation.checkOnly) return { count: 0, values };
     if (operation.external) {
+      const generated: RecordValues = {};
+      if (kind === 'insert' && detail) {
+        const next = workspaceExternalDetail(this.db, table, values);
+        if (next === undefined)
+          return externalFailure('TableEvaluator: PostgreSQLの明細採番には共有取引が必要です。');
+        generated[detail] = next;
+        values = { ...values, ...generated };
+        values = { ...values, ...evaluatorNormalized(table, values, counter ? [counter] : []) };
+        validateFieldChoices(this.db, this.document, table, values, counter ? [counter] : []);
+        validateReferences(this.db, this.document, table, values);
+        validateUniqueKeys(
+          this.db,
+          this.document,
+          evaluatorLookupTable(table, values),
+          values,
+          before,
+        );
+      }
       const keys = primaryKey(table);
       const request: OperatorRequest = {
         operation: kind,
@@ -1202,6 +1225,7 @@ export class TableEvaluators {
             .filter(
               (field) =>
                 !field.virtual &&
+                field.id !== counter &&
                 (kind === 'insert' || (kind === 'update' && !keys.includes(field.id))),
             )
             .map((field) => [
@@ -1228,7 +1252,9 @@ export class TableEvaluators {
         return externalFailure('TableEvaluator: PostgreSQL更新の共有取引がありません。');
       if (kind === 'delete' && count !== 1)
         throw new StorageError('取得後にデータが変更されています。再取得してください。', 409);
-      return { count, values };
+      if (count === 1 && counter && kind !== 'delete')
+        generated[counter] = kind === 'insert' ? '0' : String(Number(before![counter]) + 1);
+      return { count, values: { ...values, ...generated }, generated };
     }
     const generated =
       kind === 'insert'

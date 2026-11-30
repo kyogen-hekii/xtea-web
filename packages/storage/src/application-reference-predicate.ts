@@ -9,9 +9,10 @@ import {
 } from '@xtea/model';
 import { readSqlContext } from './sql-compatibility-context';
 import { compileFixedWhere, FIXED_WHERE_ALIAS } from './application-fixed-where';
-import { externalDialect, externalFailure, hasSQLiteSubDbBinding } from './external-database';
+import { externalDialect, hasSQLiteSubDbBinding } from './external-database';
+import { compileExternalReferenceExists } from './external-reference-sql';
 
-function checkExternalPredicate(
+function advancedExternalPredicate(
   db: DatabaseSync,
   target: ModelTable,
   ref: ModelReference,
@@ -51,8 +52,7 @@ function checkExternalPredicate(
       tables: document.tables,
       sqlContext: readSqlContext(db).context,
     });
-    if (ast && !predicate(ast))
-      externalFailure(target.id + ': PostgreSQL参照の副問い合わせ・集約条件は未対応です。');
+    if (ast && !predicate(ast)) return compileExternalReferenceExists(db, document, target, ast);
   }
 }
 
@@ -63,7 +63,7 @@ export function inspectReferencePredicate(
   ref: ModelReference,
   document?: ModelDocument,
 ) {
-  checkExternalPredicate(db, target, ref, document);
+  if (advancedExternalPredicate(db, target, ref, document)) return { dynamic: false };
   let dynamic = false;
   if (ref.attributes.FixedWhere)
     compileFixedWhere(
@@ -89,7 +89,8 @@ export function compileReferencePredicate(
   document?: ModelDocument,
   alias = FIXED_WHERE_ALIAS,
 ) {
-  checkExternalPredicate(db, target, ref, document);
+  const postgres = advancedExternalPredicate(db, target, ref, document);
+  if (postgres) return { sql: '', params: [], postgres };
   const conditions = [ref.attributes.FixedWhere]
     .filter(Boolean)
     .map((text) => compileFixedWhere(db, target, text!, alias, undefined, document));

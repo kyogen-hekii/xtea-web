@@ -243,6 +243,11 @@ export function pgColumn(table: ModelTable, id: string) {
   return pgIdentifier(field.attributes.PhysicalID || id);
 }
 
+export type ExternalPredicate = {
+  alias: string;
+  sql: (bind: (value: SQLInputValue) => string) => string;
+};
+
 /** Values only; caller owns projection, keys and ordering. Never forwards authored SQL. */
 export function externalRows(
   target: ExternalTarget,
@@ -253,28 +258,32 @@ export function externalRows(
     order?: readonly { field: string; descending?: boolean }[];
     distinct?: boolean;
     limit: number;
+    compiledPredicate?: ExternalPredicate;
   },
 ) {
   const { fields, keys = [], order = [] } = options;
   const args: SQLInputValue[] = [];
+  const alias = options.compiledPredicate ? pgIdentifier(options.compiledPredicate.alias) : '';
+  const column = (field: string) => (alias ? alias + '.' : '') + pgColumn(target.table, field);
+  const bind = (value: SQLInputValue) => '$' + args.push(value);
   const equality = ([field, value]: readonly [string, SQLInputValue]) =>
-    pgColumn(target.table, field) + (value === null ? ' IS NULL' : ' = $' + args.push(value));
+    column(field) + (value === null ? ' IS NULL' : ' = ' + bind(value));
   const where = keys.map(equality);
   if (options.excludeKey?.length)
     where.push('NOT (' + options.excludeKey.map(equality).join(' AND ') + ')');
-  const projection = fields.map((id) => pgColumn(target.table, id) + ' AS ' + pgIdentifier(id));
+  if (options.compiledPredicate) where.push('(' + options.compiledPredicate.sql(bind) + ')');
+  const projection = fields.map((id) => column(id) + ' AS ' + pgIdentifier(id));
   const sql =
     'SELECT ' +
     (options.distinct ? 'DISTINCT ' : '') +
     (projection.join(', ') || '1 AS present') +
     ' FROM ' +
     target.from +
+    (alias ? ' AS ' + alias : '') +
     (where.length ? ' WHERE ' + where.join(' AND ') : '') +
     (order.length
       ? ' ORDER BY ' +
-        order
-          .map((item) => pgColumn(target.table, item.field) + (item.descending ? ' DESC' : ''))
-          .join(', ')
+        order.map((item) => column(item.field) + (item.descending ? ' DESC' : '')).join(', ')
       : '') +
     ' LIMIT ' +
     options.limit;

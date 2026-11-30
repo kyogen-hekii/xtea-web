@@ -1,3 +1,4 @@
+import { parseSqlTemporal, type SqlTemporalFamily } from '@xtea/model';
 import { operatorInputLimit, withGuestOperatorSql } from './application-operator-input';
 import type { OperatorRequest } from './application-table-operator';
 import { externalFailure, type ExternalTarget } from './external-database';
@@ -47,20 +48,41 @@ export function lowerExternalWrite(input: OperatorRequest, target: ExternalTarge
       };
       const literal = (id: string) => {
         if (accept('NULL')) return null;
+        const type = target.table.fields.find((field) => field.id === id)!.type;
+        const temporal = /^(DATE|TIME|TIMESTAMP)$/.test(type);
+        const keyword = peek().toUpperCase();
+        const typed = /^(DATE|TIME|TIMESTAMP)$/.test(keyword);
+        if (typed) {
+          if (keyword !== type) return unsupported();
+          index++;
+        }
         const spelling = peek();
         if (/^'(?:[^']|'')*'$/.test(spelling)) {
           index++;
-          return spelling.slice(1, -1).replaceAll("''", "'");
+          const text = spelling.slice(1, -1).replaceAll("''", "'");
+          if (!temporal) return text;
+          // PostgreSQL rounds fractional seconds after six places and accepts
+          // timezone/date-style coercions. Never do either for Derby literals.
+          const date = '(?!0000)\\d{4}-\\d{2}-\\d{2}';
+          const time = '(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d';
+          const shape =
+            type === 'DATE'
+              ? date
+              : type === 'TIME'
+                ? time
+                : date + ' ' + time + '(?:\\.\\d{1,6})?';
+          if (!new RegExp('^' + shape + '$').test(text)) return unsupported();
+          parseSqlTemporal(type as SqlTemporalFamily, text);
+          return text;
         }
+        if (typed) return unsupported();
         const sign = accept('-') ? '-' : accept('+') ? '+' : '';
         const digits = peek();
         // Exponent notation has approximate SQL literal typing. It is not
         // silently substituted for a target-column exact DECIMAL literal.
         if (
           !/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(digits) ||
-          !['SMALLINT', 'INTEGER', 'BIGINT', 'DECIMAL', 'REAL', 'DOUBLE'].includes(
-            target.table.fields.find((field) => field.id === id)!.type,
-          )
+          !['SMALLINT', 'INTEGER', 'BIGINT', 'DECIMAL', 'REAL', 'DOUBLE'].includes(type)
         )
           return unsupported();
         index++;

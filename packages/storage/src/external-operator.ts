@@ -23,7 +23,8 @@ import { lowerExternalWrite } from './external-write-sql';
 import type { OperatorRequest } from './application-table-operator';
 import { boundValue } from './application-record-values';
 import { terminalHostError } from './errors';
-import { inspectExternalSchema } from './external-schema';
+import { externalEvaluatorCounter, inspectExternalSchema } from './external-schema';
+import { evaluatorDetailRowNoID } from './application-evaluator-definition';
 import {
   assertExternalPublicationSettled,
   logExternalIntent,
@@ -153,14 +154,21 @@ const audit = 'INSERT INTO xtea_app_history VALUES (?, ?, ?, ?, ?, ?, ?)';
 const version =
   'INSERT INTO xtea_app_versions VALUES (?, ?, ?, ?) ON CONFLICT(document,table_id,record_key) DO UPDATE SET token=excluded.token';
 
-/** Session-workspace enlisted transaction. No prepare before the main writer lease,
- * no independent fallback, and no receipt until both participants can commit. */
+type Participant = {
+  target: ExternalTarget;
+  gid: string;
+  detach?: () => void;
+  prepared?: true;
+  validated: Set<string>;
+  changed: number;
+};
+
+/** Session-workspace enlisted transactions. The main writer records all
+ * participants before PREPARE, then atomically commits their receipts. */
 export class ExternalOperatorEpoch {
-  #active?: { target: ExternalTarget; gid: string; detach: () => void };
-  #validated = new Set<string>();
-  #prepared = false;
+  readonly #active = new Map<string, Participant>();
   #intentLogged = false;
-  #changed = 0;
+  #prepared = false;
 
   constructor(
     private readonly db: DatabaseSync,
@@ -168,7 +176,7 @@ export class ExternalOperatorEpoch {
   ) {}
 
   get changed() {
-    return this.#changed;
+    return [...this.#active.values()].reduce((sum, participant) => sum + participant.changed, 0);
   }
   get prepared() {
     return this.#prepared;
@@ -234,7 +242,7 @@ export class ExternalOperatorEpoch {
           this.document.tables.some((from) =>
             from.references.some((ref) => ref.target === table.id),
           ))) ||
-      table.attributes.UpdateCounter !== '*NONE' ||
+      (!evaluator && table.attributes.UpdateCounter !== '*NONE') ||
       ['T', 'true'].includes(table.attributes.NoUpdate ?? '')
     )
       return externalFailure(
@@ -243,6 +251,7 @@ export class ExternalOperatorEpoch {
     if (!this.db.isTransaction || this.#intentLogged)
       return externalFailure('TableOperator: PostgreSQL更新に実行中の取引が必要です。');
     const fields = table.fields.filter((field) => !field.virtual);
+    const counter = evaluator ? externalEvaluatorCounter(table) : undefined;
     const values = Object.entries(input.values ?? {});
     const insertRows = operation === 'insert' ? (inserts ?? [Object.fromEntries(values)]) : [];
     operatorInputLimit('keys', input.keys.length);
@@ -306,9 +315,21 @@ export class ExternalOperatorEpoch {
     if (
       operation === 'delete'
         ? values.length
-        : !values.length || (operation === 'update' && values.some(([id]) => tableKey.includes(id)))
+        : (!counter && !values.length) ||
+          (operation === 'update' && values.some(([id]) => tableKey.includes(id)))
     )
       return externalFailure('TableOperator: PostgreSQL更新値が不正です（主キーの変更は未対応）。');
+    if (counter && operation !== 'delete') {
+      const old = expected?.[counter];
+      const next =
+        operation === 'insert' ? 0 : old != null && /^-?\d+$/.test(old) ? Number(old) + 1 : NaN;
+      if (!Number.isInteger(next) || next < -2147483648 || next > 2147483647)
+        return externalFailure('TableEvaluator: 更新カウンターが範囲を超えています。');
+      const index = values.findIndex(([id]) => id === counter);
+      if (index === -1) values.push([counter, String(next)]);
+      else values[index] = [counter, String(next)];
+      if (operation === 'insert') insertRows[0] = { ...insertRows[0], [counter]: String(next) };
+    }
     const columns = values.map(([id]) => {
       find(id);
       return pgColumn(table, id);
@@ -321,18 +342,45 @@ export class ExternalOperatorEpoch {
     );
     const assignments =
       operation === 'update' ? values.map(([id, raw], i) => columns[i] + '=' + bind(id, raw)) : [];
-    if (this.#active && this.#active.target.id !== target.id)
-      return externalFailure('TableOperator: 共有取引に更新で参加できるPostgreSQL接続は1件です。');
-    if (!this.#active) {
+    const { participant, remote } = this.#enlist(target);
+    const layout = fields
+      .map((field) => pgColumn(table, field.id) + ' AS ' + pgIdentifier(field.id))
+      .join(', ');
+    return this.#mutate({
+      operation,
+      evaluator,
+      expected,
+      beforeWhere: where,
+      params,
+      boundKeyCount,
+      columns,
+      tuples,
+      assignments,
+      layout,
+      remote,
+      participant,
+      functionId,
+    });
+  }
+
+  #enlist(target: ExternalTarget) {
+    if (!target.connection.writable || !this.db.isTransaction || this.#intentLogged)
+      return externalFailure('PostgreSQL更新に実行中の書込取引が必要です。');
+    const { table } = target;
+    let participant = this.#active.get(target.id);
+    if (!participant) {
+      if (this.#active.size >= 8)
+        return externalFailure('TableOperator: 共有取引に参加できるPostgreSQL接続は8件までです。');
       const gid = 'xtea_' + randomUUID().replaceAll('-', '');
       const session = { ...target, tx: gid };
+      participant = { target: session, gid, validated: new Set(), changed: 0 };
+      this.#active.set(target.id, participant);
       externalQuery(session, 'BEGIN');
-      const detach = enlistExternal(this.db, this.document.id, target, gid);
-      this.#active = { target: session, gid, detach };
+      participant.detach = enlistExternal(this.db, this.document.id, target, gid);
       externalQuery(session, 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
     }
     const remote = externalTarget(this.db, this.document, table)!;
-    if (!this.#validated.has(table.id)) {
+    if (!participant.validated.has(table.id)) {
       externalQuery(remote, 'LOCK TABLE ONLY ' + remote.from + ' IN ROW EXCLUSIVE MODE');
       const schema = inspectExternalSchema(remote);
       if (
@@ -344,11 +392,69 @@ export class ExternalOperatorEpoch {
         return externalFailure(
           'TableOperator: PostgreSQL更新の物理表、制約、トリガーまたは項目を確認してください。',
         );
-      this.#validated.add(table.id);
+      participant.validated.add(table.id);
     }
-    const layout = fields
-      .map((field) => pgColumn(table, field.id) + ' AS ' + pgIdentifier(field.id))
-      .join(', ');
+    return { participant, remote };
+  }
+
+  nextDetail(target: ExternalTarget, values: RecordValues) {
+    const { table } = target;
+    const detail = evaluatorDetailRowNoID(table);
+    const parents = primaryKey(table).filter((id) => id !== detail);
+    if (!detail || !parents.length)
+      return externalFailure(table.id + ': 明細内連番には親キーとINTEGERの行番号キーが必要です。');
+    assertRuntimeReadFields(this.db, this.document, table, [detail, ...parents]);
+    const params = parents.map((id) => boundValue(table, id, values[id] ?? null));
+    if (params.some((value) => value === null))
+      return externalFailure(table.id + ': 親キーが必要です。');
+    const { remote } = this.#enlist(target);
+    const row = externalQuery(
+      remote,
+      'SELECT MAX(' +
+        pgColumn(table, detail) +
+        ') AS last FROM ONLY ' +
+        remote.from +
+        ' WHERE ' +
+        parents.map((id, i) => pgColumn(table, id) + '=$' + (i + 1)).join(' AND '),
+      params,
+    ).rows[0];
+    const next = BigInt(String(row?.last ?? 0)) + 1n;
+    const small = table.fields.find(({ id }) => id === detail)?.type === 'SMALLINT';
+    if (next > (small ? 32767n : 2147483647n))
+      return externalFailure(table.id + ': 明細内連番が上限に達しています。');
+    return String(next);
+  }
+
+  #mutate({
+    operation,
+    evaluator,
+    expected,
+    beforeWhere: where,
+    params,
+    boundKeyCount,
+    columns,
+    tuples,
+    assignments,
+    layout,
+    remote,
+    participant,
+    functionId,
+  }: {
+    operation: string;
+    evaluator: boolean;
+    expected?: RecordValues;
+    beforeWhere: string;
+    params: SQLInputValue[];
+    boundKeyCount: number;
+    columns: string[];
+    tuples: string[];
+    assignments: string[];
+    layout: string;
+    remote: ExternalTarget;
+    participant: Participant;
+    functionId: string;
+  }) {
+    const table = remote.table;
     const before =
       operation === 'insert'
         ? []
@@ -379,7 +485,7 @@ export class ExternalOperatorEpoch {
           : 'DELETE FROM ONLY ' + remote.from + ' WHERE ' + where;
     const result = externalQuery(remote, sql + ' RETURNING ' + layout, params);
     if (
-      result.count !== (operation === 'insert' ? insertRows.length : before.length) ||
+      result.count !== (operation === 'insert' ? tuples.length : before.length) ||
       result.rows.length !== result.count
     )
       return externalFailure('TableOperator: PostgreSQL更新結果が不正です。');
@@ -388,7 +494,11 @@ export class ExternalOperatorEpoch {
     for (const row of result.rows) {
       const keyRow = wireRow(row);
       const key = JSON.stringify(
-        tableKey.map((id) => (find(id).type === 'CHAR' ? unpadChar(keyRow[id]!) : keyRow[id])),
+        primaryKey(table).map((id) =>
+          table.fields.find((field) => field.id === id)?.type === 'CHAR'
+            ? unpadChar(keyRow[id]!)
+            : keyRow[id],
+        ),
       );
       stamp.run(this.document.id, table.id, key, randomUUID());
     }
@@ -403,37 +513,61 @@ export class ExternalOperatorEpoch {
         JSON.stringify({ table: table.id, rows: before.map(wireRow) }),
         JSON.stringify({ table: table.id, rows: after.map(wireRow) }),
       );
-    this.#changed += result.count;
+    participant.changed += result.count;
     return result.count;
   }
 
   scope(name: string) {
-    const target = this.#active?.target;
-    if (!target) return;
     const marker = pgIdentifier(name);
-    const changed = this.#changed;
-    const verified = new Set(this.#validated);
-    externalQuery(target, 'SAVEPOINT ' + marker);
+    const saved = new Map(
+      [...this.#active].map(([id, participant]) => {
+        externalQuery(participant.target, 'SAVEPOINT ' + marker);
+        return [
+          id,
+          { participant, changed: participant.changed, validated: new Set(participant.validated) },
+        ];
+      }),
+    );
     return {
       rewind: () => {
-        externalQuery(target, 'ROLLBACK TO SAVEPOINT ' + marker);
-        this.#changed = changed;
-        this.#validated = new Set(verified);
+        for (const [id, participant] of [...this.#active].reverse()) {
+          const prior = saved.get(id);
+          if (!prior) {
+            this.#active.delete(id);
+            this.#closeParticipant(participant);
+            continue;
+          }
+          externalQuery(participant.target, 'ROLLBACK TO SAVEPOINT ' + marker);
+          participant.changed = prior.changed;
+          participant.validated = new Set(prior.validated);
+        }
       },
-      release: () => externalQuery(target, 'RELEASE SAVEPOINT ' + marker),
+      release: () => {
+        for (const { participant } of saved.values())
+          externalQuery(participant.target, 'RELEASE SAVEPOINT ' + marker);
+      },
     };
   }
 
   prepare(main: DatabaseSync) {
     if (this.#intentLogged) externalFailure('外部DB取引を再準備できません。', 409);
-    const active = this.#active;
-    if (!active || !this.#changed) return;
+    const participants = [...this.#active.keys()]
+      .sort()
+      .map((id) => this.#active.get(id)!)
+      .filter(({ changed }) => changed > 0);
+    if (!participants.length) return;
     assertExternalPublicationSettled(main);
-    logExternalIntent(main, this.document.id, active.target, active.gid);
-    this.#intentLogged = true;
-    prepareExternalDecision(main, active.target, active.gid);
+    for (const { target, gid } of participants) {
+      logExternalIntent(main, this.document.id, target, gid);
+      this.#intentLogged = true;
+    }
+    for (const participant of participants) {
+      prepareExternalDecision(main, participant.target, participant.gid);
+      participant.prepared = true;
+      participant.detach?.();
+      participant.detach = undefined;
+    }
     this.#prepared = true;
-    active.detach();
   }
 
   /** Only after the SQLite transaction has unwound. An ambiguous PREPARE is
@@ -444,18 +578,20 @@ export class ExternalOperatorEpoch {
     recoverExternalPublication(main, this.document);
   }
 
-  close() {
-    const active = this.#active;
-    this.#active = undefined;
-    if (active) {
-      active.detach();
-      if (!this.#prepared) {
-        try {
-          externalQuery(active.target, 'ROLLBACK');
-        } catch {
-          /* Broken connections discard unprepared work; a logged intent owns any ambiguous PREPARE. */
-        }
+  #closeParticipant(participant: Participant) {
+    participant.detach?.();
+    if (!participant.prepared) {
+      try {
+        externalQuery(participant.target, 'ROLLBACK');
+      } catch {
+        /* Broken connections discard unprepared work; a logged intent owns any ambiguous PREPARE. */
       }
     }
+  }
+
+  close() {
+    for (const participant of [...this.#active.values()].reverse())
+      this.#closeParticipant(participant);
+    this.#active.clear();
   }
 }
