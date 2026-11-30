@@ -51,6 +51,7 @@ export function ModelerGridExport({
   }
   return (
     <div
+      className="modeler-grid-export"
       onContextMenu={(event) => {
         if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)
           return;

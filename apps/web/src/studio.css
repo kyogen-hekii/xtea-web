@@ -256,6 +256,11 @@
   flex: 1;
   min-width: 160px;
 }
+/* A native selector's longest option must not set the width of its flex item. */
+.modeler-tools > .modeler-grid-export {
+  min-width: 0;
+  max-width: 100%;
+}
 .definition-bookmarks {
   margin: 12px 0;
   padding: 12px;
