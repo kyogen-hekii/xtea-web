@@ -243,7 +243,7 @@ export function ModelerWholeScan({
         ジャンプ。入力・ダイアログ・保存中は無効。しおりは画面を離れると消えます。元XMLは変更せず、保存は別操作です。
       </p>
       <p className="muted">
-        旧XMLの未投影ノード（部署・タスク・業務フロー・画面I/Oなど）は読み取り専用の原本に残り、編集検索対象外です。未投影属性の検索・置換には原本を安全に投影し往復変換する契約が必要です。
+        拡張XMLは本文と一部の説明属性を検索・置換できます。ID・参照・その他の未対応属性は原本に保持され、置換されません。
       </p>
       <label htmlFor="whole-scan-query">全体スキャンの検索文字列</label>
       <input
@@ -433,6 +433,15 @@ export function ModelerWholeScan({
             ))}
           </select>
         </label>
+        <button
+          type="button"
+          disabled={busy || !active || !usable(active)}
+          onClick={() => {
+            if (active) open(active);
+          }}
+        >
+          選択ノードを開く
+        </button>
         <div className="bookmark-slots">
           {Array.from({ length: 9 }, (_, i) => i + 1).map((slot) => (
             <div className="bookmark-slot" key={slot}>
@@ -483,6 +492,34 @@ export function ModelerWholeScan({
               `${target.address.collection} / ${target.address.ids.join('/') || 'System'}`}
             {activeEntry(target.address) && ` / ${target.address.attribute}`}
           </h4>
+          {entries.some((entry) => ownerKey(entry.address) === ownerKey(target.address)) && (
+            <label>
+              編集する属性{' '}
+              <select
+                value={addressKey(target.address)}
+                disabled={busy}
+                onChange={(event) => {
+                  const field = entries.find(
+                    ({ address }) =>
+                      addressKey(address) === event.target.value &&
+                      ownerKey(address) === ownerKey(target.address),
+                  );
+                  if (field) {
+                    setTarget({ address: field.address });
+                    setNotice('');
+                  }
+                }}
+              >
+                {entries
+                  .filter(({ address }) => ownerKey(address) === ownerKey(target.address))
+                  .map(({ address }) => (
+                    <option key={addressKey(address)} value={addressKey(address)}>
+                      {address.attribute}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
           {entries.some((entry) => addressKey(entry.address) === addressKey(target.address)) ? (
             <textarea
               data-whole-scan-editor

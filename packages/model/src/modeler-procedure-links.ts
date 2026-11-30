@@ -7,6 +7,7 @@ import {
   type NativeDefinition,
 } from './native-definitions';
 import { protocolOf } from './modeler-protocol';
+import { ioDescription } from './modeler-io-presentation';
 import type { XmlNode } from './legacy';
 import { resolveFunctionTarget, type FunctionTarget } from './modeler-function-links';
 import { decodeLegacyEol, encodeLegacyEol } from './system-content';
@@ -79,6 +80,38 @@ export function assertProcedureIOUnreferenced(
     if (walk(tree)) throw new Error('参照されている入出力IDは変更・削除できません');
   }
 }
+export function moveProcedureIO(
+  document: ModelDocument,
+  functionIndex: number,
+  ioId: string,
+  delta: -1 | 1,
+) {
+  if (document.kind !== 'design') throw new Error('設計モデルでのみ編集できます');
+  const siblings = procedureIOs(document, functionIndex);
+  const index = siblings.findIndex((item) => item.id === ioId);
+  const item = siblings[index];
+  const other = siblings[index + delta];
+  if (!item || !other) throw new Error('入出力をこれ以上移動できません。');
+  const keys = siblings.map(({ attributes }) => attributes.SortKey);
+  if (keys.some((key) => !key || !/^\d{1,4}$/.test(key)) || new Set(keys).size !== keys.length)
+    throw new Error('順序が空欄・不正・重複しています。各入出力の一覧順を先に修正してください。');
+  const order = new Map([
+    [item.id, other.attributes.SortKey!],
+    [other.id, item.attributes.SortKey!],
+  ]);
+  return modelDocumentSchema.parse({
+    ...document,
+    nativeDefinitions: {
+      format: 1,
+      entries: nativeDefinitionsOf(document).entries.map((entry) =>
+        order.has(entry.id)
+          ? { ...entry, attributes: { ...entry.attributes, SortKey: order.get(entry.id)! } }
+          : entry,
+      ),
+    },
+  });
+}
+
 export function procedureIOFields(document: ModelDocument, io: ProcedureIO): NativeDefinition[] {
   const kind = `${io.kind}Field`;
   return nativeDefinitionsOf(document)
@@ -306,7 +339,5 @@ export function procedureDescription(document: ModelDocument, target: ProcedureT
   if (target.io.status === 'function')
     return decodeLegacyEol(document.functions[target.function.index]!.description);
   if (target.io.status !== 'found') return '';
-  const text = decodeLegacyEol(target.io.entry.attributes.Descriptions ?? '');
-  const position = text.indexOf('@@TECHNICAL NOTES');
-  return position < 0 ? text : text.slice(0, position);
+  return ioDescription(target.io.entry.attributes.Descriptions ?? '').description;
 }

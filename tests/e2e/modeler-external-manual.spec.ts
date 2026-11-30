@@ -1,0 +1,143 @@
+import { expect, test, type Page } from './support/owner-test';
+import { chooseFiles, reloadSettled } from './support/settle';
+
+const xml = `<System Name="Field Work" RefFiles="refs/other.xead" DocFileFormat="&lt;CURRENT&gt;/docs/&amp;ID&amp;NAME.txt"><Table ID="PART" Name="Local"><TableField ID="SKU" Name="Old label"/><TableField ID="OWN" Name="Local addition"/></Table><Role ID="TECH" Name="Technician"/><Task ID="CHECK" Name="Stock check" RoleID="TECH"><TaskAction Label="Count parts" SortKey="0010" IndentLevel="0"><TaskFunctionIO FunctionID="COUNT" IOID="PANEL" Operations="Compare the label"/></TaskAction></Task><Function ID="COUNT" Name="Counter" DocFile="docs/work.txt"><IOPanel ID="PANEL" Name="Parts screen" ImageText="[ Count ]"/></Function></System>`;
+const remote = (name: string) =>
+  `<System Name="Remote"><Table ID="PART" Name="Remote"><TableField ID="SKU" Name="${name}"/><TableField ID="SCAN" Name="New field"/></Table></System>`;
+async function create(page: Page, source: string) {
+  await page.goto('/');
+  await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'field-work.xead',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(source),
+  });
+  await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill('Field Work');
+  await page.getByRole('button', { name: '取り込む', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'システム定義', exact: true })).toBeVisible();
+  return `/api/projects/${/#\/projects\/([^/]+)/.exec(page.url())![1]!}`;
+}
+async function asset(page: Page, base: string, revision: number, path: string, content: string) {
+  expect(
+    (
+      await page.request.put(`${base}/assets`, {
+        data: {
+          revision,
+          asset: {
+            path,
+            name: path.split('/').at(-1),
+            kind: 'attachment',
+            mime: 'application/octet-stream',
+            metadata: {},
+            base64: Buffer.from(content).toString('base64'),
+          },
+        },
+      })
+    ).ok(),
+  ).toBeTruthy();
+}
+
+test('resolves saved function documents and previews/reloads an external table update', async ({
+  page,
+}) => {
+  const base = await create(
+    page,
+    xml.replace('ID="PART" Name="Local"', 'ID="PART" Name="Local" SynchFile="refs/other.xead"'),
+  );
+  await asset(page, base, 0, 'refs/other.xead', remote('Source label'));
+  await asset(page, base, 1, 'docs/work.txt', 'Work');
+  await asset(page, base, 2, 'docs/COUNTCounter.txt', 'Template');
+  await page.getByRole('button', { name: 'システム定義', exact: true }).click();
+  await page.getByText('参照元モデルを確認', { exact: true }).click();
+  await page.getByRole('button', { name: '参照元を確認: refs/other.xead' }).click();
+  await expect(page.getByText(/Remote \(1 テーブル/)).toBeVisible();
+  await page.getByRole('button', { name: '閉じる', exact: true }).click();
+  await page.getByRole('button', { name: '設計機能', exact: true }).click();
+  await page.getByLabel('設計機能を選択').selectOption('0');
+  await page.getByRole('button', { name: '資料を確認: docs/work.txt' }).click();
+  await expect(page.getByRole('link', { name: '資料を取得: docs/work.txt' })).toBeVisible();
+  await page.getByText('システムの外部資料Path様式から探す').click();
+  await page.getByRole('button', { name: '資料を確認: <CURRENT>/docs/COUNTCounter.txt' }).click();
+  await expect(
+    page.getByRole('link', { name: '資料を取得: <CURRENT>/docs/COUNTCounter.txt' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: '閉じる', exact: true }).click();
+  async function selectPart() {
+    const select = page.getByLabel('テーブル定義を選ぶ');
+    const option = select.getByRole('option', { name: /^Local \(PART\)/ });
+    await select.selectOption((await option.getAttribute('value'))!);
+  }
+  await selectPart();
+  await expect(page.getByText('追加項目: SCAN', { exact: false })).toBeVisible();
+  const apply = page.getByRole('button', { name: '同期結果を下書きに反映' });
+  const save = page.getByRole('button', { name: '設計を保存', exact: true });
+  const recheck = page.getByRole('button', { name: '外部テーブルの同期を確認' });
+  await page.getByText('外部モデルの利用機能', { exact: true }).click();
+  await page.getByRole('button', { name: '保存版の参照元をたどる' }).click();
+  await expect(
+    page.getByText('同じIDの候補（同期元を確認できません）', { exact: false }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: '同期を見送る' }).click();
+  await expect(apply).toHaveCount(0);
+  await recheck.click();
+  await expect(apply).toBeEnabled();
+  await asset(page, base, 3, 'refs/other.xead', remote('Source label reviewed'));
+  await apply.click();
+  await expect(
+    page.getByText('確認中に参照先ファイルが変わりました。新しい差分を確認してください。'),
+  ).toBeVisible();
+  await apply.click();
+  await expect(page.getByText('参照先ファイル: 変更なし')).toBeVisible();
+  await save.click();
+  await expect(page.getByText('設計を保存しました')).toBeVisible();
+  await reloadSettled(page);
+  const response = await (await page.request.get(`${base}/application`)).json();
+  expect(
+    response.definition.documents[0].tables[0].fields.map((field: { id: string; name: string }) => [
+      field.id,
+      field.name,
+    ]),
+  ).toEqual([
+    ['SKU', 'Source label reviewed'],
+    ['OWN', 'Local addition'],
+    ['SCAN', 'New field'],
+  ]);
+  await selectPart();
+  await expect(page.getByText('参照先ファイル: 変更なし')).toBeVisible();
+  await asset(page, base, 4, 'refs/other.xead', remote('Next label'));
+  await recheck.click();
+  await expect(page.getByText('参照先ファイル: 新規または変更あり')).toBeVisible();
+});
+
+test('publishes the saved model and follows role, task and screen links', async ({ page }) => {
+  const base = await create(page, xml);
+  const publish = page.getByRole('button', { name: '業務マニュアルを公開' });
+  if (await publish.isDisabled()) {
+    await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+    await expect(page.getByText('設計を保存しました')).toBeVisible();
+  }
+  await publish.click();
+  const link = page.getByRole('link', { name: '公開したマニュアルを開く' });
+  const popup = page.waitForEvent('popup');
+  await link.click();
+  const manual = await popup;
+  await manual.getByRole('link', { name: 'Technician' }).click();
+  await expect(manual).toHaveURL(/#role-0$/);
+  await manual.getByRole('link', { name: 'Stock check' }).click();
+  await expect(manual).toHaveURL(/#task-0-0$/);
+  await manual.getByRole('link', { name: '手順 1: Count parts' }).click();
+  await expect(manual).toHaveURL(/#step-0-0-0$/);
+  await expect(manual.getByRole('heading', { name: '1. Count parts' })).toBeVisible();
+  await expect(manual.getByText('Compare the label')).toBeVisible();
+  await manual.getByRole('link', { name: 'Parts screen' }).click();
+  await expect(manual).toHaveURL(/#screen-0$/);
+  await expect(manual.getByRole('img', { name: 'Parts screen' })).toBeVisible();
+  await manual.getByRole('link', { name: 'Stock check — 1. Count parts' }).click();
+  await expect(manual).toHaveURL(/#step-0-0-0$/);
+  const workspace = await (await page.request.get(`${base}/workspace`)).json();
+  expect(workspace.files).toContainEqual(
+    expect.objectContaining({
+      path: expect.stringMatching(/^manuals\/[a-f0-9]{64}\/index\.html$/),
+    }),
+  );
+});

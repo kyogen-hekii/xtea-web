@@ -5245,6 +5245,26 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/server/src/modeler-external-model.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Inspect owner-authorized external design model attachments through the shared native importer."
+    },
+    "apps/server/src/modeler-import.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Owner-only Web adapter for draft Modeler imports with no persistence or SQL execution."
+    },
+    "apps/server/src/modeler-manual.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Generate a static procedure manual from the Modeler projection and publish it to the project workspace."
+    },
+    "apps/server/src/modeler-project.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Owner-only web routes for model inspection and manual publication."
+    },
     "apps/server/src/owner-cli.ts": {
       "classification": "project-authored",
       "originals": [
@@ -5409,6 +5429,11 @@
       "classification": "project-authored",
       "originals": ["XeadDriver/src/xeadDriver/Session.java"],
       "change": "Grant-scoped web menu-help selection and inert downloads; no verbatim Java."
+    },
+    "apps/server/src/project-resource.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE", "XeadDriver/LICENSE"],
+      "change": "Read project-scoped document and image references without using host paths."
     },
     "apps/server/src/runtime-auth.ts": {
       "classification": "project-authored",
@@ -5824,6 +5849,21 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/ModelerBusinessFlow.tsx": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "React job flow editor for native SubjectArea, node, and line metadata."
+    },
+    "apps/web/src/ModelerFlowCanvas.tsx": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "SVG job flow canvas with separately drawn Web symbols and native attachment point semantics."
+    },
+    "apps/web/src/ModelerFlowPresentation.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Browser page layout and print preview for Modeler job flows."
+    },
     "apps/web/src/ModelerClassifications.tsx": {
       "classification": "ported",
       "originals": [
@@ -5832,6 +5872,19 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "apps/web/src/ModelerExternalModels.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Inspect external design references and preview a table synchronization draft."
+    },
+    "apps/web/src/ModelerERSamples.tsx": {
+      "classification": "ported",
+      "originals": [
+        "XeadModeler/src/xeadModeler/Modeler.java",
+        "XeadModeler/src/xeadModeler/DialogEditInstanceOnDatamodel.java"
+      ],
+      "change": "Web ER sample editing and synchronized playback controls."
     },
     "apps/web/src/ModelerFieldCopy.tsx": {
       "classification": "ported",
@@ -5843,6 +5896,11 @@
       "originals": ["XeadModeler/LICENSE"],
       "change": "M1 SQLite preview and disposable comparison UI extending native Modeler DDL preview."
     },
+    "apps/web/src/ModelerImport.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Modern Modeler import preview, confirmation and cancel controls referencing native list, SQL and XEAD import operations."
+    },
     "apps/web/src/ModelerDdl.tsx": {
       "classification": "ported",
       "originals": [
@@ -5851,6 +5909,66 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "apps/server/src/modeler-output-routes.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Owner-authorized Modeler project-asset preview and design output transport."
+    },
+    "apps/web/src/ModelerDesignOutput.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Modeler list and workbook download dialog for the canonical draft."
+    },
+    "apps/web/src/ModelerDiagramOutput.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Modeler ER and business flow print selector."
+    },
+    "apps/web/src/ModelerIOPresentation.tsx": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Modeler image and technical description display implemented in React."
+    },
+    "apps/web/src/ModelerPrintPreview.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Browser print preview and paper setup shared across Modeler scenes."
+    },
+    "apps/web/src/ModelerGridExport.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Contextual list CSV menus with keyboard alternatives in the design editors."
+    },
+    "apps/web/src/ModelerHtmlPrint.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Browser print controls for the sanitized project HTML mockup."
+    },
+    "apps/web/src/ModelerPrintScenes.tsx": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Vector scenes from Modeler diagrams and I/O definitions, not verbatim Java."
+    },
+    "apps/web/src/modeler-io-mockup.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Render native fixed-width I/O text mockups and character styles."
+    },
+    "apps/web/src/modeler-print-layout.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Print canvas coverage and multi-page tiling."
+    },
+    "apps/web/src/modeler-print.css": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Print preview and delivery frame styling."
+    },
+    "apps/web/src/ModelerIOCanvas.tsx": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "React editor for Modeler form and report design; no Java source is included."
     },
     "apps/web/src/ModelerDesignFunctions.tsx": {
       "classification": "ported",
@@ -5897,6 +6015,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/ModelerMatrices.tsx": {
+      "classification": "ported",
+      "originals": ["XeadModeler/src/xeadModeler/DialogMatrixList.java"],
+      "change": "Web matrix preview and Excel download controls."
+    },
     "apps/web/src/ModelerNameReplace.tsx": {
       "classification": "ported",
       "originals": [
@@ -5923,6 +6046,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "apps/web/src/ModelerManual.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Publish a saved design as a browsable manual."
     },
     "apps/web/src/ModelerRelationDetails.tsx": {
       "classification": "ported",
@@ -5959,6 +6087,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "apps/web/src/ModelerResourceLink.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE", "XeadDriver/LICENSE"],
+      "change": "Use the owner project attachment resolver and inert download in Modeler."
     },
     "apps/web/src/ModelerRoles.tsx": {
       "classification": "ported",
@@ -6401,6 +6534,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/modeler-business-flow.css": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Styles for the Web business flow canvas and editing panel."
+    },
     "apps/web/src/modeler-ddl.css": {
       "classification": "ported",
       "originals": [
@@ -6418,6 +6556,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "apps/web/src/modeler-io-canvas.css": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Web layout and preview styling for the Modeler I/O canvas."
     },
     "apps/web/src/modeler-search.css": {
       "classification": "ported",
@@ -7054,6 +7197,36 @@
       "originals": ["XeadDriver/LICENSE"],
       "change": "Shared existing runtime SQLite affinity contract, extracted unchanged for Modeler DDL reuse."
     },
+    "packages/model/src/modeler-bulk-list.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Modeler bulk name/ID matching and list editing semantics, reimplemented in TypeScript."
+    },
+    "packages/model/src/modeler-import-common.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Shared Web design-import diagnostics, visible-ID and diagram insertion adapters."
+    },
+    "packages/model/src/modeler-merge-business.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Role, task and dataflow merge with local IDs and re-bound references; no wholesale replacement."
+    },
+    "packages/model/src/modeler-merge.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Selective design merge by visible ID and composition, reimplemented from Modeler import semantics."
+    },
+    "packages/model/src/modeler-sql-types.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Parse-only SQL type profile for Modeler design imports; reimplemented from the original catalog."
+    },
+    "packages/model/src/modeler-sql-import.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE", "XeadEditor/LICENSE"],
+      "change": "Modeler parse-only DDL to design definitions with domain reuse and audit field display options; no original parser code copied."
+    },
     "packages/model/src/modeler-ddl.ts": {
       "classification": "ported",
       "originals": [
@@ -7062,6 +7235,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/model/src/modeler-crud-trace.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/src/xeadModeler/Modeler.java"],
+      "change": "Derives internal and external CRUD/field usage from canonical table IO."
     },
     "packages/model/src/modeler-design-functions.ts": {
       "classification": "ported",
@@ -7081,6 +7259,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/model/src/modeler-external-sync.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Merge a same-ID table from an external design projection without replacing local relationships or additions."
+    },
     "packages/model/src/modeler-domains.ts": {
       "classification": "ported",
       "originals": [
@@ -7089,6 +7272,24 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/model/src/modeler-er-samples.ts": {
+      "classification": "ported",
+      "originals": [
+        "XeadModeler/src/xeadModeler/Modeler.java",
+        "XeadModeler/src/xeadModeler/DialogEditInstanceOnDatamodel.java"
+      ],
+      "change": "Canonical ER instance snapshots and synchronized frame semantics."
+    },
+    "packages/model/src/modeler-bookmark-provenance.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Recover unambiguous native source identities for legacy Modeler snapshots."
+    },
+    "packages/model/src/modeler-extension-text.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Preserve immutable XML provenance and overlay explicit extension text edits."
     },
     "packages/model/src/modeler-field-order.ts": {
       "classification": "ported",
@@ -7125,6 +7326,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/model/src/modeler-matrices.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/src/xeadModeler/DialogMatrixList.java"],
+      "change": "Shared relationship and CRUD matrix derivation for the five original views."
     },
     "packages/model/src/modeler-name-replace.ts": {
       "classification": "ported",
@@ -7189,6 +7395,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/model/src/modeler-business-flow.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Native job flow definition transactions, references, and cumulative slide sequencing in TypeScript."
+    },
     "packages/model/src/modeler-subsystems.ts": {
       "classification": "ported",
       "originals": [
@@ -7215,6 +7426,16 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/model/src/io-canvas-text.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "TypeScript adapter for native ImageText and character-style ranges; no Java source is included."
+    },
+    "packages/model/src/modeler-io-canvas.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Canonical Modeler I/O design editing and validation; no Java source is included."
     },
     "packages/model/src/modeler-webpage-io.ts": {
       "classification": "ported",
@@ -7675,6 +7896,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/modeler-matrix-export.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/src/xeadModeler/DialogMatrixList.java"],
+      "change": "Matrix output through the shared bounded XLSX writer."
     },
     "packages/storage/src/modeler-sqlite.ts": {
       "classification": "project-authored",
@@ -8174,6 +8400,26 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/model/src/modeler-design-output.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Modeler definition projections for lists and design sheets."
+    },
+    "packages/model/src/modeler-native-lists.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Legacy Modeler Tools list columns and values, implemented in TypeScript."
+    },
+    "packages/model/src/modeler-io-presentation.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Modeler I/O image filename precedence and technical description boundary."
+    },
+    "packages/storage/src/modeler-design-output.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Generate Modeler design exports with the shared workbook writer and portable project images."
     },
     "packages/storage/src/execution-requests.ts": {
       "classification": "ported",

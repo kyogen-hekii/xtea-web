@@ -7,6 +7,7 @@ import {
   subsystemError,
   subsystemFunctionHierarchy,
   subsystemMetrics,
+  subsystemDBTrace,
   type ModelDocument,
   type Subsystem,
   type FunctionBranch,
@@ -34,14 +35,126 @@ function Branch({ node, groups }: { node: FunctionBranch; groups: ModelDocument[
     </li>
   );
 }
+function DBTrace({
+  document,
+  id,
+  onTable,
+  onIO,
+}: {
+  document: ModelDocument;
+  id: string;
+  onTable: (id: string) => void;
+  onIO: (index: number, io: string) => void;
+}) {
+  const [tab, setTab] = useState<'owned' | 'foreign'>('owned');
+  let trace: ReturnType<typeof subsystemDBTrace>;
+  try {
+    trace = subsystemDBTrace(document, id);
+  } catch (cause) {
+    return <p role="alert">{String(cause)}</p>;
+  }
+  const tabs = { owned: '内部テーブル', foreign: '外部テーブル' } as const;
+  return (
+    <section aria-label="DB構成">
+      <h5>DB構成</h5>
+      <div className="modeler-tools">
+        {(Object.keys(tabs) as (keyof typeof tabs)[]).map((key) => (
+          <button
+            className="button secondary small"
+            key={key}
+            aria-pressed={tab === key}
+            onClick={() => setTab(key)}
+          >
+            {tabs[key]}
+          </button>
+        ))}
+      </div>
+      {trace.diagnostics.map((message, i) => (
+        <p key={i} role="alert">
+          {message}
+        </p>
+      ))}
+      <div style={{ overflowX: 'auto' }}>
+        <table aria-label={tabs[tab]}>
+          <thead>
+            <tr>
+              <th>テーブル</th>
+              <th>所属</th>
+              <th>選択サブシステムの CRUD</th>
+              {tab === 'owned' && <th>他サブシステムからの CRUD</th>}
+              <th>利用機能 / IO</th>
+            </tr>
+          </thead>
+          <tbody>
+            {trace[tab].map((row) => (
+              <tr key={row.index}>
+                <td>
+                  {row.valid ? (
+                    <button
+                      className="button secondary small"
+                      onClick={() => onTable(row.table.id)}
+                    >
+                      {row.table.name} ({row.table.id})
+                    </button>
+                  ) : (
+                    <span role="alert">{row.table.id || 'IDなし'} · 不明・重複</span>
+                  )}
+                </td>
+                <td>
+                  {document.groups.find((group) => group.id === row.group)?.name ??
+                    (row.group || '未割当')}
+                </td>
+                <td>{row.local || '—'}</td>
+                {tab === 'owned' && <td>{row.incoming || '—'}</td>}
+                <td>
+                  {row.uses.map(({ io, owners, operations }) => {
+                    const index = owners.length === 1 ? owners[0] : undefined;
+                    const flagsValid = (['OpC', 'OpR', 'OpU', 'OpD'] as const).every(
+                      (key) => !io.attributes[key] || io.attributes[key] === '+',
+                    );
+                    return (
+                      <div key={io.id}>
+                        {row.valid && index !== undefined ? (
+                          <button
+                            className="button secondary small"
+                            onClick={() => onIO(index, io.id)}
+                          >
+                            {document.functions[index]!.name} / IO {io.attributes.ID}
+                          </button>
+                        ) : (
+                          <span role="alert">IO {io.attributes.ID} · 参照が不明・重複</span>
+                        )}
+                        {flagsValid ? (
+                          ` · ${operations || '—'}`
+                        ) : (
+                          <span role="alert"> · 未対応のCRUDフラグ</span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {!trace[tab].length && <p>テーブルはありません。</p>}
+    </section>
+  );
+}
+
 export function ModelerSubsystems({
   document,
   onChange,
   busy,
+  onTable,
+  onIO,
 }: {
   document: ModelDocument;
   onChange: (document: ModelDocument) => void;
   busy: boolean;
+  onTable: (id: string) => void;
+  onIO: (index: number, io: string) => void;
 }) {
   const [selected, setSelected] = useState<string>();
   const [draft, setDraft] = useState<Subsystem>();
@@ -232,16 +345,15 @@ export function ModelerSubsystems({
               <h4>
                 {active.name} ({active.id})
               </h4>
-              <h5>DB構成</h5>
-              <ul>
-                {document.tables
-                  .filter((table) => table.group === active.id)
-                  .map((table) => (
-                    <li key={table.id}>
-                      {table.name} ({table.id})
-                    </li>
-                  ))}
-              </ul>
+              {document.kind === 'design' && (
+                <DBTrace
+                  key={active.id}
+                  document={document}
+                  id={active.id}
+                  onTable={onTable}
+                  onIO={onIO}
+                />
+              )}
               <h5>機能構成</h5>
               <ul>
                 {document.functions

@@ -1,0 +1,58 @@
+.flow-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 310px);
+  align-items: start;
+  gap: 1rem;
+}
+.flow-tools {
+  margin-block: 0.75rem;
+}
+.flow-properties {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.55rem;
+}
+.flow-properties label:has(> :is(select, textarea, input:not([type='checkbox']))) {
+  display: grid;
+  gap: 0.2rem;
+}
+.flow-properties :is(select, textarea, input:not([type='checkbox'])) {
+  width: 100%;
+  min-width: 0;
+}
+.flow-board {
+  border: 1px solid #aebdd0;
+  border-radius: 0.3rem;
+  background: white;
+}
+.flow-canvas {
+  display: block;
+  width: 100%;
+  max-height: 65vh;
+  font-family: system-ui, sans-serif;
+}
+.flow-elements {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  list-style: none;
+  padding: 0;
+}
+.flow-elements button[aria-pressed='true'] {
+  outline: 2px solid currentColor;
+}
+.flow-print-pages article {
+  border: 1px solid #aebdd0;
+  background: white;
+  color: #182c47;
+  margin-block: 0.6rem;
+  padding: 0.6rem;
+}
+.flow-print-pages article h3 {
+  margin: 0 0 0.5rem;
+}
+@media (max-width: 760px) {
+  .flow-editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

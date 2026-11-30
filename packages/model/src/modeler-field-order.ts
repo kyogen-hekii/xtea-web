@@ -102,15 +102,20 @@ export function moveTableField(
   const [moved] = fields.splice(index, 1);
   fields.splice(target, 0, moved!);
   if (!carriesNativeOrder(table, nativeOrder)) return { ...table, fields };
+  return { ...table, fields: renumberNativeFieldOrder(fields, nativeOrder) };
+}
+
+/** Reconcile ordered projected fields with the native sort attribute before export. */
+export function renumberNativeFieldOrder(
+  fields: ModelField[],
+  nativeOrder: NativeFieldOrderAttribute,
+): ModelField[] {
   const width = nativeOrderWidth(fields.length);
-  return {
-    ...table,
-    fields: fields.map((field: ModelField, position) => ({
-      ...field,
-      attributes: {
-        ...field.attributes,
-        [nativeOrder]: formatNativeOrder((position + 1) * 10, width),
-      },
-    })),
-  };
+  return fields.map((field, position) => ({
+    ...field,
+    attributes: {
+      ...field.attributes,
+      [nativeOrder]: formatNativeOrder((position + 1) * 10, width),
+    },
+  }));
 }

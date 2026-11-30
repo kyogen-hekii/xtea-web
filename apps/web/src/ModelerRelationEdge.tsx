@@ -11,7 +11,7 @@ export type ModelerRelationEdgeData = {
   sourcePosition?: Position;
   targetPosition?: Position;
 };
-function Terminal({
+export function RelationTerminalGlyph({
   x,
   y,
   position,
@@ -97,7 +97,7 @@ export function ModelerRelationEdge(props: EdgeProps<Edge<ModelerRelationEdgeDat
       />
       {data && (
         <>
-          <Terminal
+          <RelationTerminalGlyph
             x={props.sourceX}
             y={props.sourceY}
             position={sourcePosition}
@@ -105,7 +105,7 @@ export function ModelerRelationEdge(props: EdgeProps<Edge<ModelerRelationEdgeDat
             side="source"
             label={data.sourceLabel}
           />
-          <Terminal
+          <RelationTerminalGlyph
             x={props.targetX}
             y={props.targetY}
             position={targetPosition}

@@ -1,0 +1,63 @@
+.io-canvas-editor,
+.io-canvas-editor fieldset {
+  min-width: 0;
+  display: grid;
+  gap: 0.65rem;
+}
+
+.io-canvas-properties {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.5rem;
+}
+
+.io-canvas-editor label > :is(input, select, textarea) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.io-canvas-preview {
+  max-height: 16rem;
+  overflow: auto;
+  border: 1px solid currentColor;
+}
+
+.io-canvas-preview pre,
+.io-canvas-source {
+  font-family: ui-monospace, monospace;
+  line-height: 1.35;
+  font-variant-ligatures: none;
+  tab-size: 4;
+}
+
+.io-canvas-preview pre {
+  position: relative;
+  width: max-content;
+  margin: 0;
+  padding: 0.25rem;
+  white-space: pre;
+}
+
+.io-canvas-drag {
+  cursor: crosshair;
+  user-select: none;
+}
+
+.io-canvas-metric,
+.io-canvas-box {
+  position: absolute;
+  pointer-events: none;
+}
+
+.io-canvas-metric {
+  top: 0.25rem;
+  left: 0.25rem;
+  width: 1ch;
+  height: 1.35em;
+}
+
+.io-canvas-selected {
+  background-image: linear-gradient(rgb(55 150 255 / 25%), rgb(55 150 255 / 25%));
+  outline: 1px dashed #507db5;
+}

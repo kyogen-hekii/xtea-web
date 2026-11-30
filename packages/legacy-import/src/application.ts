@@ -7,6 +7,7 @@ import {
   editorSystemFromTree,
   decodeLegacyEol,
   nativeDiagramPosition,
+  projectERSamples,
   nativeTerminalIndex,
   sortSystemTerms,
   sortMaintenanceLogs,
@@ -144,7 +145,12 @@ export function applicationFromLegacy(
         ...(document.kind === 'runtime' ? { functionDefinitionIdentityVersion: 1 as const } : {}),
         sourceTree: tree ? JSON.stringify(tree) : '',
         fieldIdentityVersion: 1 as const,
-        ...(document.kind === 'design' ? { designFunctionIdentityVersion: 1 as const } : {}),
+        ...(document.kind === 'design'
+          ? {
+              designFunctionIdentityVersion: 1 as const,
+              modelerBookmarkProvenanceVersion: 1 as const,
+            }
+          : {}),
         editorSystem: editorSystemFromTree(tree),
         ...(document.kind === 'design'
           ? { nativeDefinitions: projectNativeDefinitions(tree) }
@@ -206,6 +212,8 @@ export function applicationFromLegacy(
               // Keep native ExtDivLoc in this instance's attributes, including malformed
               // values; the width adapter supplies a safe display fallback without rewriting XML.
               instance: item.attributes.Instance ?? '',
+              sourceNodeId: item.id,
+              samples: projectERSamples(item),
               attributes: item.attributes,
             };
           }),
@@ -246,6 +254,9 @@ export function applicationFromLegacy(
             rawFieldNodes,
             document.kind === 'design' ? 'SortKey' : 'Order',
           );
+          const keyIdCounts = new Map<string, number>();
+          for (const key of table.keys)
+            if (key.id) keyIdCounts.set(key.id, (keyIdCounts.get(key.id) ?? 0) + 1);
           return {
             id: table.id || `native:${node.id}`,
             sourceNodeId: node.id,
@@ -345,6 +356,9 @@ export function applicationFromLegacy(
                   : key.id !== undefined
                     ? { id: key.id }
                     : {}),
+                ...(document.kind === 'design' && (!key.id || keyIdCounts.get(key.id)! > 1)
+                  ? { sourceNodeId: keyNode.id }
+                  : {}),
                 ...(key.sortKey !== undefined ? { sortKey: key.sortKey } : {}),
                 ...(components && hasComponentMetadata ? { components } : {}),
                 ...(Object.keys(unknownKeyAttributes).length

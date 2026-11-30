@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { sqlCompatibilityContextSchema } from './sql-compatibility-context';
 import { functionDefinitionProblems } from './function-definitions';
 import { isNativeXmlText, nativeDefinitionsSchema } from './native-definitions';
+import { erSampleSchema } from './modeler-er-samples';
+import { modelerExtensionTextSchema } from './modeler-extension-text';
 import { fieldOptionDefinition, type FieldChoiceMap } from './field-options';
 import type { PromptListMap } from './prompt-list';
 import { emptySystemContent, systemContentSchema } from './system-content';
@@ -137,6 +139,8 @@ export const modelKeySchema = z
     type: z.string().max(32),
     fields: z.array(id),
     id: id.optional(),
+    /** Source identity for native keys with missing or repeated business IDs. */
+    sourceNodeId: z.string().min(1).max(256).optional(),
     sortKey: z.string().max(64).optional(),
     components: z.array(modelKeyComponentSchema).optional(),
     attributes: attributes.optional(),
@@ -150,6 +154,11 @@ export const modelTableSchema = z
     sourceNodeId: z.string().max(256).optional(),
     /** Native owner used as a copy template; not an identity of this table. */
     templateSourceNodeId: z.string().max(256).optional(),
+    /** Last accepted external model snapshot; not part of the native Table attributes. */
+    externalSync: z
+      .object({ path: z.string().min(1).max(1024), sha256: z.string().regex(/^[0-9a-f]{64}$/) })
+      .strict()
+      .optional(),
     name: z.string().max(240),
     code: z.string().max(128),
     group: z.string().max(128),
@@ -410,6 +419,7 @@ export const modelDocumentSchema = z
                 z
                   .object({
                     relationship: id,
+                    webPlacement: z.literal(true).optional(),
                     visible: z.boolean(),
                     sourceIndex: z.number().int().min(-1).max(40),
                     targetIndex: z.number().int().min(-1).max(40),
@@ -422,11 +432,14 @@ export const modelDocumentSchema = z
               z
                 .object({
                   table: id,
+                  webPlacement: z.literal(true).optional(),
                   x: z.number().finite(),
                   y: z.number().finite(),
                   visible: z.boolean(),
                   // Box width is native SubsystemTable@ExtDivLoc in attributes; it is diagram-local.
                   instance: z.string().max(20000),
+                  sourceNodeId: z.string().optional(),
+                  samples: z.array(erSampleSchema).optional(),
                   attributes,
                 })
                 .strict(),
@@ -437,6 +450,8 @@ export const modelDocumentSchema = z
       )
       .default([]),
     sourceTree: z.string().max(15_000_000).default(''),
+    modelerExtensionText: modelerExtensionTextSchema.optional(),
+    modelerBookmarkProvenanceVersion: z.literal(1).optional(),
     /** Explicit known-owner deletions, independent of retained immutable native provenance.
      * Missing means no recorded deletions, not that unprojected source owners are deleted. */
     deletedDefinitionSources: z
@@ -806,6 +821,7 @@ export function newDocument(
     domains: { format: 1, entries: [] },
     functions: [],
     designFunctionIdentityVersion: 1,
+    modelerBookmarkProvenanceVersion: 1,
     relationships: [],
     menus: [],
     groups: [],

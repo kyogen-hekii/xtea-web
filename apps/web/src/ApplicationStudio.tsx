@@ -104,6 +104,9 @@ export function ApplicationStudio({
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [copyName, setCopyName] = useState<string>();
+  const [copiedProject, setCopiedProject] = useState<Project>();
+  const [copyError, setCopyError] = useState('');
   const [plan, setPlan] = useState<{
     revision: number;
     documentId: string;
@@ -148,6 +151,8 @@ export function ApplicationStudio({
     setState(undefined);
     setDraft(undefined);
     setImportPending(false);
+    setCopyName(undefined);
+    setCopiedProject(undefined);
     setPlan(undefined);
     setBusy(false);
     setError('');
@@ -279,6 +284,40 @@ export function ApplicationStudio({
       return undefined;
     } finally {
       if (loadedProject.current === project.id && projectEpoch.current === epoch) {
+        pendingWrite.current = false;
+        setBusy(false);
+      }
+    }
+  }
+  async function saveAs() {
+    if (
+      !state ||
+      document?.kind !== 'design' ||
+      !copyName?.trim() ||
+      plan ||
+      pendingWrite.current ||
+      loadedProject.current !== project.id
+    )
+      return;
+    const epoch = projectEpoch.current;
+    pendingWrite.current = true;
+    setBusy(true);
+    setCopyError('');
+    setCopiedProject(undefined);
+    try {
+      const { project: copy } = await readResponse(
+        await route['save-as'].$post({
+          param,
+          json: { revision: state.revision, name: copyName, document },
+        }),
+      );
+      if (projectEpoch.current !== epoch) return;
+      setCopiedProject(copy);
+      setCopyName(undefined);
+    } catch (error) {
+      if (projectEpoch.current === epoch) setCopyError(errorMessage(error));
+    } finally {
+      if (projectEpoch.current === epoch) {
         pendingWrite.current = false;
         setBusy(false);
       }
@@ -707,6 +746,18 @@ export function ApplicationStudio({
           <button className="text-button" onClick={() => addDocument('runtime')}>
             実行定義を追加
           </button>
+          {mode === 'modeler' && document?.kind === 'design' && (
+            <button
+              className="text-button"
+              disabled={busy || !!plan}
+              onClick={() => {
+                setCopyError('');
+                setCopyName(`${project.name.slice(0, 74)} コピー`);
+              }}
+            >
+              設計を別名保存
+            </button>
+          )}
           <button className="text-button" onClick={download}>
             定義をエクスポート
           </button>
@@ -739,6 +790,14 @@ export function ApplicationStudio({
             />
           </label>
         </div>
+        {copiedProject && (
+          <p role="status">
+            別名で保存しました。{' '}
+            <a href={`#/projects/${copiedProject.id}/modeler`} target="_blank" rel="noreferrer">
+              {copiedProject.name} を開く（新しいタブ）
+            </a>
+          </p>
+        )}
         <p className="muted">
           履歴は定義ごとに直近100操作まで、この画面を開いている間だけ保持します。
           {mode === 'modeler'
@@ -779,6 +838,8 @@ export function ApplicationStudio({
             projectId={project.id}
             document={document}
             maintenanceActions={journal.current.get(document.id) ?? []}
+            draftRevision={state.revision}
+            dirty={dirty}
             externalRevision={externalRevision}
             historyRevision={historyRevision}
             onChange={update}
@@ -888,6 +949,34 @@ export function ApplicationStudio({
           id={project.id}
           initialSection={mode === 'migration' ? 'data' : 'tables'}
         />
+      )}
+      {copyName !== undefined && (
+        <Modal title="設計を別名保存" busy={busy} onClose={() => setCopyName(undefined)}>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void saveAs();
+            }}
+          >
+            <p>
+              現在の設計モデルとプロジェクト内の資料を、新しいプロジェクトに保存します。元の設計や業務データは変更しません。
+            </p>
+            <label>
+              別名保存先のプロジェクト名{' '}
+              <input
+                required
+                maxLength={80}
+                value={copyName}
+                disabled={busy}
+                onChange={(event) => setCopyName(event.target.value)}
+              />
+            </label>
+            {copyError && <p role="alert">{copyError}</p>}
+            <button className="button primary" disabled={busy || !copyName.trim()} type="submit">
+              別名で保存する
+            </button>
+          </form>
+        </Modal>
       )}
       {plan && (
         <Modal title="実行への適用内容" busy={busy} onClose={() => setPlan(undefined)}>

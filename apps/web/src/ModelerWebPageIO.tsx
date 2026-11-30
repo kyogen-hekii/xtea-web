@@ -14,6 +14,7 @@ import {
   type WebPageValues,
 } from '@xtea/model';
 import { importProjectContent, previewProjectHtml, type ContentPreview } from './project-content';
+import { ModelerHtmlPrint } from './ModelerHtmlPrint';
 import './modeler-webpage-io.css';
 
 const blankPage = (): WebPageValues => ({
@@ -255,6 +256,7 @@ export function ModelerWebPageIO({
           <button className="button secondary" onClick={() => reload((n) => n + 1)}>
             プレビューを再読込
           </button>
+          {draft.FileName && <ModelerHtmlPrint preview={preview} file={draft.FileName} />}
           {preview?.errors.map((message, i) => (
             <small role="status" key={i}>
               {message}

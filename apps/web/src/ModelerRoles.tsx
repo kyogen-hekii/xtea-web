@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ModelerGridExport } from './ModelerGridExport';
 import {
   changeRoleTask,
   classificationEntries,
@@ -17,6 +18,7 @@ import { ModelerProtocol, type ProtocolClipboard } from './ModelerProtocol';
 
 export function ModelerRoles({
   document,
+  projectId,
   onChange,
   onClose,
   busy,
@@ -25,6 +27,7 @@ export function ModelerRoles({
   onNavigateFunction,
 }: {
   document: ModelDocument;
+  projectId: string;
   onChange: (next: ModelDocument) => void;
   onClose: () => void;
   busy: boolean;
@@ -196,49 +199,57 @@ export function ModelerRoles({
             <button className="button secondary" disabled={busy} onClick={() => choose('Task')}>
               担当業務を追加
             </button>
-            <ul aria-label="担当業務一覧">
-              {tasks.map((item, index) => (
-                <li key={item.id}>
-                  <button
-                    className="button secondary small"
-                    onClick={() => choose('Task', item.id)}
-                  >
-                    {item.attributes.Name || item.attributes.ID || '名称なし'} (
-                    {item.attributes.ID || 'IDなし'})
-                  </button>{' '}
-                  <button
-                    aria-label={`${item.attributes.ID} 業務を上へ`}
-                    disabled={busy || index === 0}
-                    onClick={() => move('Task', item.id, -1, role.id)}
-                  >
-                    ↑
-                  </button>
-                  <button
-                    aria-label={`${item.attributes.ID} 業務を下へ`}
-                    disabled={busy || index === tasks.length - 1}
-                    onClick={() => move('Task', item.id, 1, role.id)}
-                  >
-                    ↓
-                  </button>{' '}
-                  <button
-                    className="text-button danger"
-                    disabled={busy}
-                    onClick={() =>
-                      run(() => {
-                        const next = deleteRoleTask(document, 'Task', item.id);
-                        if (selected?.id === item.id) {
-                          setSelected(undefined);
-                          setDraft(undefined);
-                        }
-                        return next;
-                      })
-                    }
-                  >
-                    担当業務を削除
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <ModelerGridExport
+              projectId={projectId}
+              document={document}
+              kind="tasks"
+              roleId={role.attributes.ID ?? ''}
+              label="この職種の担当業務一覧"
+            >
+              <ul aria-label="担当業務一覧">
+                {tasks.map((item, index) => (
+                  <li key={item.id}>
+                    <button
+                      className="button secondary small"
+                      onClick={() => choose('Task', item.id)}
+                    >
+                      {item.attributes.Name || item.attributes.ID || '名称なし'} (
+                      {item.attributes.ID || 'IDなし'})
+                    </button>{' '}
+                    <button
+                      aria-label={`${item.attributes.ID} 業務を上へ`}
+                      disabled={busy || index === 0}
+                      onClick={() => move('Task', item.id, -1, role.id)}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      aria-label={`${item.attributes.ID} 業務を下へ`}
+                      disabled={busy || index === tasks.length - 1}
+                      onClick={() => move('Task', item.id, 1, role.id)}
+                    >
+                      ↓
+                    </button>{' '}
+                    <button
+                      className="text-button danger"
+                      disabled={busy}
+                      onClick={() =>
+                        run(() => {
+                          const next = deleteRoleTask(document, 'Task', item.id);
+                          if (selected?.id === item.id) {
+                            setSelected(undefined);
+                            setDraft(undefined);
+                          }
+                          return next;
+                        })
+                      }
+                    >
+                      担当業務を削除
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </ModelerGridExport>
           </section>
         )}
         {orphanTasks.length > 0 && (
@@ -363,6 +374,7 @@ export function ModelerRoles({
             orphanTasks.some((task) => task.id === selected.id)) && (
             <ModelerProtocol
               document={document}
+              projectId={projectId}
               taskId={selected.id}
               busy={busy}
               onChange={onChange}

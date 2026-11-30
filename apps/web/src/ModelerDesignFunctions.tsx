@@ -4,18 +4,25 @@ import {
   copyDesignFunction,
   deleteDesignFunction,
   designDocumentEntries,
+  functionDocumentReferences,
+  systemContentOf,
   designFunctionValues,
   saveDesignFunction,
   procedureIOs,
   procedureIOName,
-  decodeLegacyEol,
+  moveProcedureIO,
   type DesignFunctionValues,
   type ModelDocument,
 } from '@xtea/model';
 import { Modal } from './components';
 import { ModelerFunctionLinks } from './ModelerFunctionLinks';
+import { ModelerIOCanvas } from './ModelerIOCanvas';
 import { ModelerTableIO } from './ModelerTableIO';
 import { ModelerWebPageIO } from './ModelerWebPageIO';
+import { ModelerGridExport } from './ModelerGridExport';
+import { ModelerResourceLink } from './ModelerResourceLink';
+import { ModelerIOPresentation } from './ModelerIOPresentation';
+import { ModelerIOPrint } from './ModelerPrintScenes';
 
 const empty = (): DesignFunctionValues => ({
   ID: '',
@@ -32,6 +39,7 @@ export function ModelerDesignFunctions({
   busy,
   initialIndex,
   initialIOId,
+  initialField,
   onNavigateTask,
   onNavigateTable,
 }: {
@@ -42,8 +50,9 @@ export function ModelerDesignFunctions({
   busy: boolean;
   initialIndex?: number;
   initialIOId?: string;
+  initialField?: string;
   onNavigateTask?: (taskId: string, actionId?: string) => void;
-  onNavigateTable?: (tableId: string) => void;
+  onNavigateTable?: (tableId: string, fieldId?: string) => void;
 }) {
   const [selected, select] = useState<number | undefined>(initialIndex);
   const [draft, setDraft] = useState<DesignFunctionValues | undefined>(() =>
@@ -79,32 +88,42 @@ export function ModelerDesignFunctions({
     setIOId('');
   }
   const documents = draft ? designDocumentEntries(draft.DocFile) : [];
+  const candidates = current
+    ? functionDocumentReferences(systemContentOf(document).docFileFormat, current.id, current.name)
+    : [];
   return (
     <Modal title="設計機能" onClose={onClose}>
       <div className="system-editor" aria-label="設計機能インスペクター">
         <p className="muted">
           設計機能の分類は Driver の実行タイプとは別です。設計機能は実行定義ではありません。
         </p>
-        <label>
-          機能一覧{' '}
-          <select
-            aria-label="設計機能を選択"
-            value={selected ?? ''}
-            disabled={busy}
-            onChange={(event) =>
-              event.target.value
-                ? choose(Number(event.target.value))
-                : (select(undefined), setDraft(undefined))
-            }
-          >
-            <option value="">機能を選択</option>
-            {document.functions.map((fn, index) => (
-              <option key={fn.sourceNodeId ?? `web:${index}`} value={index}>
-                {fn.id} — {fn.name} {fn.group ? `(${fn.group})` : ''}
-              </option>
-            ))}
-          </select>
-        </label>
+        <ModelerGridExport
+          projectId={projectId}
+          document={document}
+          kind="functions"
+          label="機能一覧"
+        >
+          <label>
+            機能一覧{' '}
+            <select
+              aria-label="設計機能を選択"
+              value={selected ?? ''}
+              disabled={busy}
+              onChange={(event) =>
+                event.target.value
+                  ? choose(Number(event.target.value))
+                  : (select(undefined), setDraft(undefined))
+              }
+            >
+              <option value="">機能を選択</option>
+              {document.functions.map((fn, index) => (
+                <option key={fn.sourceNodeId ?? `web:${index}`} value={index}>
+                  {fn.id} — {fn.name} {fn.group ? `(${fn.group})` : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+        </ModelerGridExport>
         <button
           className="button secondary"
           disabled={busy}
@@ -181,11 +200,20 @@ export function ModelerDesignFunctions({
                     : `資料を開く ${index + 1}/${documents.length}`}
                 </a>
               ) : (
-                <small key={index}>
-                  {entry.path} —
-                  Web閲覧不可（相対パス、&lt;CURRENT&gt;、ローカルファイルまたは安全でないURL）。
-                </small>
+                <ModelerResourceLink
+                  key={entry.path + index}
+                  projectId={projectId}
+                  reference={entry.path}
+                />
               ),
+            )}
+            {candidates.length > 0 && (
+              <details>
+                <summary>システムの外部資料Path様式から探す</summary>
+                {candidates.map((path, index) => (
+                  <ModelerResourceLink key={path + index} projectId={projectId} reference={path} />
+                ))}
+              </details>
             )}
             <div className="studio-toolbar">
               <button
@@ -273,23 +301,63 @@ export function ModelerDesignFunctions({
                       {io.kind} · ID: {io.attributes.ID} · SortKey:{' '}
                       {io.attributes.SortKey || 'なし'}
                     </p>
-                    <p className="procedure-description">
-                      {decodeLegacyEol(io.attributes.Descriptions ?? '') || '説明なし'}
-                    </p>
+                    <div className="modeler-tools" aria-label="入出力の順序">
+                      <button
+                        type="button"
+                        className="button secondary small"
+                        disabled={busy}
+                        onClick={() => run(() => moveProcedureIO(document, selected, io.id, -1))}
+                      >
+                        入出力を前へ
+                      </button>
+                      <button
+                        type="button"
+                        className="button secondary small"
+                        disabled={busy}
+                        onClick={() => run(() => moveProcedureIO(document, selected, io.id, 1))}
+                      >
+                        入出力を後へ
+                      </button>
+                      <small>
+                        一覧順を交換します。FormID がない画像のファイル名候補も変わります。
+                      </small>
+                    </div>
+                    <ModelerIOPresentation
+                      key={io.id}
+                      fn={current}
+                      io={io}
+                      document={document}
+                      projectId={projectId}
+                      design
+                      print={(image) => (
+                        <ModelerIOPrint document={document} io={io} image={image} />
+                      )}
+                    />
                   </div>
                 );
               })()}
           </section>
         )}
+        {current && selected !== undefined && document.kind === 'design' && (
+          <ModelerIOCanvas
+            key={`io-canvas:${current.sourceNodeId ?? selected}`}
+            document={document}
+            index={selected}
+            busy={busy}
+            initialIO={initialIOId}
+            onChange={onChange}
+          />
+        )}
         {current && selected !== undefined && (
           <ModelerTableIO
             key={`table-io:${current.sourceNodeId ?? selected}`}
-            initialIO={initialIOId}
+            initialIO={selected === initialIndex ? initialIOId : undefined}
+            initialField={selected === initialIndex ? initialField : undefined}
             document={document}
             index={selected}
             busy={busy}
             onChange={onChange}
-            navigateTable={(id) => onNavigateTable?.(id)}
+            navigateTable={(id, field) => onNavigateTable?.(id, field)}
           />
         )}
         {current && selected !== undefined && (

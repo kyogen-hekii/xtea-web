@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   Controls,
@@ -44,7 +44,7 @@ import {
   moveKeyComponent,
   setPrimaryKeyFields,
   toggleKeyComponentDirection,
-  semicolonTokens,
+  designDocumentUrl,
   sortSystemTerms,
   systemContentOf,
   systemSourceLinks,
@@ -56,6 +56,9 @@ import {
   diagramRelation,
   effectiveDiagramTerminals,
   diagramMetadataDiagnostics,
+  editDiagramPlacement,
+  sampleAt,
+  sampleTimeline,
   setDiagramRelation,
   validDiagramWidth,
   MIN_DIAGRAM_WIDTH,
@@ -87,8 +90,9 @@ import { ModelerDomains, FieldDomainSelector } from './ModelerDomains';
 import { ModelerFieldProperties } from './ModelerFieldProperties';
 import { ModelerClassifications } from './ModelerClassifications';
 import { ModelerRoles } from './ModelerRoles';
+import { ModelerBusinessFlow } from './ModelerBusinessFlow';
 import { ModelerDesignFunctions } from './ModelerDesignFunctions';
-import { ModelerTableUses } from './ModelerTableIO';
+import { ModelerFieldUses, ModelerTableUses } from './ModelerTableIO';
 import { ModelerRelationship } from './ModelerRelationship';
 import { ModelerRelationEdge } from './ModelerRelationEdge';
 import { ModelerRelationDetails } from './ModelerRelationDetails';
@@ -103,8 +107,21 @@ import { ModelerSubsystems } from './ModelerSubsystems';
 import { DefinitionSearch } from './DefinitionSearch';
 import { ModelerDdl } from './ModelerDdl';
 import { ModelerFieldCopy } from './ModelerFieldCopy';
+import { ModelerResourceLink } from './ModelerResourceLink';
+import {
+  ModelerExternalModels,
+  ModelerExternalTableUses,
+  ModelerTableSync,
+} from './ModelerExternalModels';
+import { ModelerManual } from './ModelerManual';
+import { ModelerDesignOutput } from './ModelerDesignOutput';
+import { ModelerGridExport } from './ModelerGridExport';
+import { ModelerDiagramOutput } from './ModelerDiagramOutput';
+import { ERSampleEditor, ERSlideControls, ERSlidePresentation } from './ModelerERSamples';
+import { ModelerImport, modelerImportTitles } from './ModelerImport';
+import { ModelerMatrices } from './ModelerMatrices';
 
-type TableNode = Node<{ table: ModelTable; width?: number }>;
+type TableNode = Node<{ table: ModelTable; width?: number; sample?: string }>;
 function RelationTable({ data, selected }: NodeProps<TableNode>) {
   const table = data.table;
   const keys = primaryKey(table);
@@ -176,6 +193,15 @@ function RelationTable({ data, selected }: NodeProps<TableNode>) {
           <span className="muted">項目を追加してください</span>
         )}
       </div>
+      {data.sample && (
+        <pre
+          aria-label={`${table.name || table.id} のER例データ`}
+          className="nodrag nowheel"
+          style={{ maxHeight: '8rem', overflow: 'auto', margin: 4 }}
+        >
+          {data.sample}
+        </pre>
+      )}
     </div>
   );
 }
@@ -236,6 +262,8 @@ export function Modeler({
   document,
   maintenanceActions,
   externalRevision,
+  draftRevision,
+  dirty,
   historyRevision = 0,
   onChange,
   busy = false,
@@ -244,6 +272,8 @@ export function Modeler({
   projectId: string;
   maintenanceActions: readonly MaintenanceAction[];
   externalRevision: number;
+  draftRevision: number;
+  dirty: boolean;
   /** Successful Modeler persistence clears inverse-operation buffers, not editable drafts. */
   historyRevision?: number;
   onChange: (document: ModelDocument) => void;
@@ -257,14 +287,20 @@ export function Modeler({
   const [domainsOpen, setDomainsOpen] = useState(false);
   const [conditionsOpen, setConditionsOpen] = useState(false);
   const [ddlOpen, setDdlOpen] = useState(false);
+  const [designOutputOpen, setDesignOutputOpen] = useState(false);
+  const [matricesOpen, setMatricesOpen] = useState(false);
+  const [importMode, setImportMode] = useState<keyof typeof modelerImportTitles>();
   const [classificationsOpen, setClassificationsOpen] = useState(false);
   const [rolesOpen, setRolesOpen] = useState(false);
+  const [businessFlowOpen, setBusinessFlowOpen] = useState(false);
   const [roleTarget, setRoleTarget] = useState<{
     kind: 'Role' | 'Task';
     id: string;
   }>();
   const [actionTarget, setActionTarget] = useState<string>();
   const [ioTarget, setIOTarget] = useState<string>();
+  const [ioFieldTarget, setIOFieldTarget] = useState<string>();
+  const [tableFieldTarget, setTableFieldTarget] = useState<{ table: string; field: string }>();
   const [designFunctionsOpen, setDesignFunctionsOpen] = useState(false);
   const [functionTarget, setFunctionTarget] = useState<number>();
   const [domainCreateFor, setDomainCreateFor] = useState<{
@@ -373,6 +409,17 @@ export function Modeler({
   }
   const [group, setGroup] = useState(document.diagrams[0]?.id ?? document.groups[0]?.id ?? '');
   const diagram = document.diagrams.find((item) => item.id === group);
+  const timeline = useMemo(
+    () => (document.kind === 'design' && diagram ? sampleTimeline(document, diagram) : undefined),
+    [document, diagram],
+  );
+  const [slide, setSlide] = useState<number>();
+  const [slidePresentation, setSlidePresentation] = useState(false);
+  useEffect(() => {
+    setSlide(undefined);
+    setSlidePresentation(false);
+  }, [document.id, group, externalRevision, historyRevision]);
+  const slidePlayable = !!timeline?.tracks.size && !timeline.problems.length;
   const [connecting, setConnecting] = useState<{ from: string; to: string }>();
   const [editingRelation, setEditingRelation] = useState<ModelRelation>();
   const [selectedRelationIdentity, setSelectedRelationIdentity] = useState('');
@@ -429,6 +476,23 @@ export function Modeler({
     setDiagramUndo({ id: diagram.id, before: diagram, after });
     onChange(next);
   }
+  function runPlacement(
+    kind: 'table' | 'relationship',
+    id: string,
+    operation: 'add' | 'delete' | -1 | 1,
+  ) {
+    if (!diagram || busy) return;
+    try {
+      commitDiagram(editDiagramPlacement(document, diagram.id, kind, id, operation));
+      setPlacementError('');
+      if (operation === 'delete' && kind === 'table')
+        setSelectedTables((ids) => ids.filter((selected) => selected !== id));
+      if (operation === 'delete' && kind === 'relationship')
+        setSelectedRelations((ids) => ids.filter((selected) => selected !== id));
+    } catch (cause) {
+      setPlacementError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
   const tables = document.tables.filter(
     (table) =>
       (!group ||
@@ -450,6 +514,10 @@ export function Modeler({
     selected: selectedTables.includes(table.id),
     data: {
       table,
+      sample:
+        slidePlayable && slide !== undefined
+          ? sampleAt(timeline?.tracks.get(table.id), slide)
+          : undefined,
       width: diagram
         ? renderedDiagramWidth(
             diagram.nodes.find((node) => node.table === table.id)?.attributes ?? {},
@@ -523,6 +591,8 @@ export function Modeler({
   );
   const [tableIdentitySelection, setTableIdentitySelection] = useState<string>();
   const [tableError, setTableError] = useState('');
+  const [placementError, setPlacementError] = useState('');
+  useEffect(() => setPlacementError(''), [diagram?.id, externalRevision]);
   const activeTable =
     document.tables.find(
       (table) => tableIdentity(table) === tableIdentitySelection && table.id === selected,
@@ -576,6 +646,20 @@ export function Modeler({
           document={document}
           onChange={onChange}
           busy={busy}
+          onTable={(id) => {
+            setSubsystemsOpen(false);
+            setSearch('');
+            setGroup('');
+            setSelected(id);
+            setTableIdentitySelection(undefined);
+            setTableFieldTarget(undefined);
+          }}
+          onIO={(index, id) => {
+            setFunctionTarget(index);
+            setIOTarget(id);
+            setIOFieldTarget(undefined);
+            setDesignFunctionsOpen(true);
+          }}
         />
       )}
       <div className="modeler-tools">
@@ -620,6 +704,7 @@ export function Modeler({
                   attributes: {},
                   nodes: [],
                   relations: [],
+                  ...(document.kind === 'design' ? { nativeRelationsExplicit: true } : {}),
                 },
               ],
             });
@@ -638,6 +723,10 @@ export function Modeler({
               onChange={(event) => {
                 const table = document.tables.find((item) => item.id === event.target.value);
                 if (!table) return;
+                if (document.kind === 'design') {
+                  runPlacement('table', table.id, 'add');
+                  return;
+                }
                 commitDiagram({
                   ...document,
                   diagrams: document.diagrams.map((item) =>
@@ -836,6 +925,13 @@ export function Modeler({
             <button
               className="button secondary"
               disabled={busy}
+              onClick={() => setBusinessFlowOpen(true)}
+            >
+              業務フロー
+            </button>
+            <button
+              className="button secondary"
+              disabled={busy}
               onClick={() => {
                 setFunctionTarget(undefined);
                 setIOTarget(undefined);
@@ -851,43 +947,77 @@ export function Modeler({
             >
               共有データタイプ
             </button>
+            <ModelerManual
+              projectId={projectId}
+              documentId={document.id}
+              revision={draftRevision}
+              disabled={busy || dirty || !draftRevision}
+            />
             <button className="button secondary" disabled={busy} onClick={() => setDdlOpen(true)}>
               DDLの設定と出力
             </button>
+            <button className="button secondary" onClick={() => setDesignOutputOpen(true)}>
+              一覧・設計書出力
+            </button>
+            <ModelerDiagramOutput document={document} group={group} />
+            <button
+              className="button secondary"
+              disabled={busy}
+              onClick={() => setMatricesOpen(true)}
+            >
+              マトリックスリスト
+            </button>
+            {(['bulk', 'sql', 'merge'] as const).map((mode) => (
+              <button
+                key={mode}
+                className="button secondary"
+                disabled={busy}
+                onClick={() => setImportMode(mode)}
+              >
+                {modelerImportTitles[mode]}
+              </button>
+            ))}
           </>
         )}
         <span className="muted">{tables.length} テーブル</span>
-        <label>
-          テーブル定義を選ぶ
-          <select
-            aria-label="テーブル定義を選ぶ"
-            value={activeTable ? tableIdentity(activeTable) : ''}
-            onChange={(event) => {
-              const table = document.tables.find(
-                (item) => tableIdentity(item) === event.target.value,
-              );
-              if (!table) return;
-              setSelected(table.id);
-              setTableIdentitySelection(tableIdentity(table));
-              setTableError('');
-            }}
-          >
-            <option value="">テーブルを選択</option>
-            {[...document.tables]
-              .sort((a, b) =>
-                (a.attributes.SortKey ?? '').localeCompare(b.attributes.SortKey ?? ''),
-              )
-              .map((table, index) => (
-                <option key={tableIdentity(table)} value={tableIdentity(table)}>
-                  {table.name || '名称なし'} (
-                  {table.sourceNodeId && table.id === `native:${table.sourceNodeId}`
-                    ? 'IDなし'
-                    : table.id}
-                  ) · {table.group || '未割当'} · {table.sourceNodeId ?? `Web ${index + 1}`}
-                </option>
-              ))}
-          </select>
-        </label>
+        <ModelerGridExport
+          projectId={projectId}
+          document={document}
+          kind="tables"
+          label="テーブル一覧"
+        >
+          <label>
+            テーブル定義を選ぶ
+            <select
+              aria-label="テーブル定義を選ぶ"
+              value={activeTable ? tableIdentity(activeTable) : ''}
+              onChange={(event) => {
+                const table = document.tables.find(
+                  (item) => tableIdentity(item) === event.target.value,
+                );
+                if (!table) return;
+                setSelected(table.id);
+                setTableIdentitySelection(tableIdentity(table));
+                setTableError('');
+              }}
+            >
+              <option value="">テーブルを選択</option>
+              {[...document.tables]
+                .sort((a, b) =>
+                  (a.attributes.SortKey ?? '').localeCompare(b.attributes.SortKey ?? ''),
+                )
+                .map((table, index) => (
+                  <option key={tableIdentity(table)} value={tableIdentity(table)}>
+                    {table.name || '名称なし'} (
+                    {table.sourceNodeId && table.id === `native:${table.sourceNodeId}`
+                      ? 'IDなし'
+                      : table.id}
+                    ) · {table.group || '未割当'} · {table.sourceNodeId ?? `Web ${index + 1}`}
+                  </option>
+                ))}
+            </select>
+          </label>
+        </ModelerGridExport>
       </div>
       <DefinitionBookmarks
         key={`table-bookmarks:${document.id}:${externalRevision}`}
@@ -1005,11 +1135,92 @@ export function Modeler({
           )}
         </div>
       )}
+      {diagram && document.kind === 'design' && (
+        <details className="system-editor">
+          <summary>図の配置と順序</summary>
+          <label>
+            関連を配置{' '}
+            <select
+              aria-label="図に配置する関連"
+              value=""
+              disabled={busy}
+              onChange={(e) => {
+                if (e.target.value) runPlacement('relationship', e.target.value, 'add');
+              }}
+            >
+              <option value="">選択してください</option>
+              {document.relationships
+                .filter(
+                  (relation) => !diagram.relations.some((row) => row.relationship === relation.id),
+                )
+                .map((relation) => (
+                  <option key={modelRelationIdentity(relation)} value={relation.id}>
+                    {relation.id} · {relation.from} → {relation.to}
+                  </option>
+                ))}
+            </select>
+          </label>
+          {(['table', 'relationship'] as const).map((kind) => (
+            <ol key={kind} aria-label={kind === 'table' ? 'テーブルの配置順' : '関連の配置順'}>
+              {(kind === 'table'
+                ? diagram.nodes.map((item) => item.table)
+                : diagram.relations.map((item) => item.relationship)
+              ).map((id, index) => (
+                <li key={`${index}:${id}`}>
+                  {id}{' '}
+                  {(
+                    [
+                      [-1, '前へ'],
+                      [1, '後へ'],
+                      ['delete', '解除'],
+                    ] as const
+                  ).map(([op, label]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className="button secondary small"
+                      aria-label={`${id} の配置を${label}`}
+                      disabled={busy}
+                      onClick={() => runPlacement(kind, id, op)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </li>
+              ))}
+            </ol>
+          ))}
+          {placementError && <p role="alert">{placementError}</p>}
+        </details>
+      )}
       {diagram && diagramMetadataDiagnostics(diagram).length > 0 && (
         <div role="status" className="muted">
           読み込んだ図の配置メタデータが不正です (表示には安全な初期値を使用):{' '}
           {diagramMetadataDiagnostics(diagram).join(' / ')}
         </div>
+      )}
+      {timeline && (slidePlayable || !!timeline.problems.length) && (
+        <>
+          <ERSlideControls
+            key={`${document.id}:${group}:${externalRevision}:${historyRevision}`}
+            frame={slide}
+            last={timeline.last}
+            playable={slidePlayable}
+            onFrame={setSlide}
+            onPresent={() => setSlidePresentation(true)}
+          />
+          {slidePresentation && diagram && slidePlayable && (
+            <ERSlidePresentation
+              document={document}
+              diagram={diagram}
+              last={timeline.last}
+              onClose={() => setSlidePresentation(false)}
+            />
+          )}
+          {!!timeline.problems.length && (
+            <p role="alert">ER例データを再生できません: {timeline.problems.join(' / ')}</p>
+          )}
+        </>
       )}
       <div className="modeler-panels">
         <div className="modeler-canvas" aria-label="ER図">
@@ -1243,17 +1454,35 @@ export function Modeler({
               />
             )}
           {tableError && <p role="alert">{tableError}</p>}
+          {document.kind === 'design' && diagram && activeTable && (
+            <ERSampleEditor
+              key={`${diagram.id}:${tableIdentity(activeTable)}:${externalRevision}:${historyRevision}`}
+              document={document}
+              diagram={diagram}
+              table={activeTable.id}
+              busy={busy}
+              onChange={(next) => {
+                setSlide(undefined);
+                commitDiagram(next);
+              }}
+            />
+          )}
           {activeTable ? (
             <TableEditor
               key={`${tableIdentity(activeTable)}:${externalRevision}`}
+              projectId={projectId}
               table={activeTable}
               externalRevision={externalRevision}
               documentKind={document.kind}
               document={document}
               onDocumentChange={onChange}
-              onNavigateFunction={(index, ioId) => {
+              fieldTarget={
+                tableFieldTarget?.table === activeTable.id ? tableFieldTarget : undefined
+              }
+              onNavigateFunction={(index, ioId, field) => {
                 setFunctionTarget(index);
                 setIOTarget(ioId);
+                setIOFieldTarget(field);
                 setDesignFunctionsOpen(true);
               }}
               onCreateDomain={(table, field) => {
@@ -1364,8 +1593,31 @@ export function Modeler({
             onClose={() => setConnecting(undefined)}
           />
         ))}
+      {designOutputOpen && (
+        <ModelerDesignOutput
+          document={document}
+          projectId={projectId}
+          onClose={() => setDesignOutputOpen(false)}
+        />
+      )}
+      {businessFlowOpen && (
+        <ModelerBusinessFlow
+          key={`business-flow:${document.id}:${externalRevision}:${historyRevision}`}
+          document={document}
+          busy={busy}
+          onChange={onChange}
+          onClose={() => setBusinessFlowOpen(false)}
+          onNavigateOwner={(kind, id) => {
+            setBusinessFlowOpen(false);
+            setRoleTarget({ kind, id });
+            setActionTarget(undefined);
+            setRolesOpen(true);
+          }}
+        />
+      )}
       {rolesOpen && (
         <ModelerRoles
+          projectId={projectId}
           key={`roles:${document.id}:${externalRevision}:${roleTarget?.id ?? ''}`}
           document={document}
           busy={busy}
@@ -1392,17 +1644,22 @@ export function Modeler({
           document={document}
           initialIndex={functionTarget}
           initialIOId={ioTarget}
+          initialField={ioFieldTarget}
           onChange={onChange}
           busy={busy}
           onClose={() => {
             setDesignFunctionsOpen(false);
             setIOTarget(undefined);
+            setIOFieldTarget(undefined);
           }}
-          onNavigateTable={(id) => {
+          onNavigateTable={(id, field) => {
             setDesignFunctionsOpen(false);
+            setIOTarget(undefined);
+            setIOFieldTarget(undefined);
             setSearch('');
             setGroup('');
             setSelected(id);
+            setTableFieldTarget(field ? { table: id, field } : undefined);
           }}
           onNavigateTask={(id, actionId) => {
             setDesignFunctionsOpen(false);
@@ -1438,6 +1695,25 @@ export function Modeler({
               setRolesOpen(true);
             }
           }}
+        />
+      )}
+      {matricesOpen && document.kind === 'design' && (
+        <ModelerMatrices
+          key={`matrices:${document.id}:${externalRevision}`}
+          projectId={projectId}
+          document={document}
+          onClose={() => setMatricesOpen(false)}
+        />
+      )}
+      {importMode && document.kind === 'design' && (
+        <ModelerImport
+          key={`${document.id}:${externalRevision}:${importMode}`}
+          mode={importMode}
+          projectId={projectId}
+          document={document}
+          busy={busy}
+          onChange={onChange}
+          onClose={() => setImportMode(undefined)}
         />
       )}
       {ddlOpen && (
@@ -1482,6 +1758,7 @@ export function Modeler({
       {systemOpen && (
         <SystemEditor
           key={`system:${document.id}:${externalRevision}`}
+          projectId={projectId}
           document={document}
           externalRevision={externalRevision}
           maintenanceActions={maintenanceActions}
@@ -1501,6 +1778,7 @@ export function Modeler({
   );
 }
 function SystemEditor({
+  projectId,
   document,
   externalRevision,
   maintenanceActions,
@@ -1509,6 +1787,7 @@ function SystemEditor({
   onClose,
   searchTarget,
 }: {
+  projectId: string;
   document: ModelDocument;
   externalRevision: number;
   maintenanceActions: readonly MaintenanceAction[];
@@ -1549,29 +1828,6 @@ function SystemEditor({
     });
     setSelectedTermId(term.id);
   }
-  // リンク不明・資料欠損は他の説明を消さず診断として見せる。ファイル配信の契約は未実装。
-  const diagnostics = [
-    ...system.terms.flatMap((term) =>
-      systemSourceLinks(term.htmlFileName)
-        .filter((link) => !link.linkable)
-        .map(
-          (link) =>
-            '用語「' +
-            (term.header || term.id) +
-            '」のリンク ' +
-            link.text +
-            (link.kind === 'file-uri'
-              ? ' はfile:形式のため開けません。'
-              : ' は開けません（資料ファイルの配信は未対応）。'),
-        ),
-    ),
-    ...semicolonTokens(system.docFileFormat).map(
-      (token) =>
-        '外部資料Path様式 ' +
-        token +
-        ' はプロジェクト相対の目印として保持中です（ファイルの探索は未対応）。',
-    ),
-  ];
   return (
     <Modal title="システム定義" onClose={onClose}>
       <div className="system-editor">
@@ -1638,6 +1894,9 @@ function SystemEditor({
           参照元ファイルはこの定義を参照するコンテンツファイル名（;区切り）。外部資料Path様式は
           &lt;CURRENT&gt;（定義と同じ場所）に機能ID・機能名を組み合わせた資料パスの様式（;区切り）。
         </p>
+        {document.kind === 'design' && (
+          <ModelerExternalModels projectId={projectId} references={system.refFiles} />
+        )}
         <h3>ログインスクリプト・共用関数</h3>
         {(['LoginScript', 'ScriptFunctions'] as const).map((kind) => {
           const existing = document.scripts.find(
@@ -1706,7 +1965,7 @@ function SystemEditor({
                   {term.description.includes('\n') && '…'}
                 </td>
                 <td>
-                  <TermSourceLinks htmlFileName={term.htmlFileName} />
+                  <TermSourceLinks projectId={projectId} htmlFileName={term.htmlFileName} />
                 </td>
               </tr>
             ))}
@@ -1811,46 +2070,29 @@ function SystemEditor({
           onChange={onChange}
           searchTarget={searchTarget?.owner.kind === 'maintenance' ? searchTarget : undefined}
         />
-        {diagnostics.length > 0 && (
-          <details className="definition-issues">
-            <summary>リンクの確認事項 {diagnostics.length}件</summary>
-            <ul>
-              {diagnostics.map((text, index) => (
-                <li key={index}>{text}</li>
-              ))}
-            </ul>
-          </details>
-        )}
       </div>
     </Modal>
   );
 }
 
-/** Terms@HtmlFileNameの各トークンを安全に提示する。URLだけをアンカーにし、HTMLは実行しない。 */
-function TermSourceLinks({ htmlFileName }: { htmlFileName: string }) {
+function TermSourceLinks({ projectId, htmlFileName }: { projectId: string; htmlFileName: string }) {
   const links = systemSourceLinks(htmlFileName);
   if (!links.length) return <span className="muted">なし</span>;
-  return (
-    <>
-      {links.map((link, index) =>
-        link.kind === 'url' ? (
-          <a key={index} href={link.text} target="_blank" rel="noopener noreferrer">
-            {link.text}
-          </a>
-        ) : (
-          <span
-            key={index}
-            className="muted system-link-unresolved"
-            title="このアプリでは資料ファイルを配信していないため、リンクは未解決です。"
-          >
-            {link.text}（{link.kind === 'file-uri' ? 'file:は開けません' : 'リンク未解決'}）
-          </span>
-        ),
-      )}
-    </>
-  );
+  return links.map((link, index) => {
+    const url = link.kind === 'url' ? designDocumentUrl(link.text) : undefined;
+    const key = link.text + index;
+    if (url)
+      return (
+        <a key={key} href={url} target="_blank" rel="noopener noreferrer">
+          {link.text}
+        </a>
+      );
+    if (link.kind === 'file-uri') return <small key={key}>{link.text}（file:は開けません）</small>;
+    return <ModelerResourceLink key={key} projectId={projectId} reference={link.text} />;
+  });
 }
 function TableEditor({
+  projectId,
   table,
   externalRevision,
   documentKind,
@@ -1858,6 +2100,7 @@ function TableEditor({
   onDocumentChange,
   onCreateDomain,
   onNavigateFunction,
+  fieldTarget,
   relationships,
   busy,
   onChange,
@@ -1865,13 +2108,15 @@ function TableEditor({
   onCopy,
   onDelete,
 }: {
+  projectId: string;
   table: ModelTable;
   externalRevision: number;
   documentKind: ModelDocument['kind'];
   document: ModelDocument;
   onDocumentChange: (document: ModelDocument) => void;
   onCreateDomain: (table: string, field: string) => void;
-  onNavigateFunction: (index: number, ioId: string) => void;
+  onNavigateFunction: (index: number, ioId: string, field?: string) => void;
+  fieldTarget?: { table: string; field: string };
   relationships: ModelDocument['relationships'];
   busy?: boolean;
   onChange: (table: ModelTable) => void;
@@ -1881,6 +2126,12 @@ function TableEditor({
 }) {
   const [metadata, setMetadata] = useState(table);
   const [fieldError, setFieldError] = useState('');
+  const fieldDetails = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (!fieldTarget || !fieldDetails.current) return;
+    fieldDetails.current.open = true;
+    fieldDetails.current.querySelector('summary')?.focus();
+  }, [fieldTarget]);
   useEffect(() => {
     setMetadata((draft) => ({
       ...draft,
@@ -2009,6 +2260,18 @@ function TableEditor({
           }
         />
       </label>
+      {documentKind === 'design' &&
+        !!table.attributes.SynchFile &&
+        table.attributes.SynchFile.toUpperCase() !== '*NONE' && (
+          <ModelerTableSync
+            key={table.attributes.SynchFile}
+            projectId={projectId}
+            document={document}
+            table={table}
+            busy={busy}
+            onChange={onDocumentChange}
+          />
+        )}
       <label>
         説明
         <textarea
@@ -2023,11 +2286,20 @@ function TableEditor({
         />
       </label>
       {documentKind === 'design' && (
-        <ModelerTableUses
-          document={document}
-          tableId={table.id}
-          navigateFunction={onNavigateFunction}
-        />
+        <>
+          <ModelerTableUses
+            document={document}
+            tableId={table.id}
+            navigateFunction={onNavigateFunction}
+          />
+          {systemContentOf(document).refFiles && (
+            <ModelerExternalTableUses
+              projectId={projectId}
+              documentId={document.id}
+              tableId={table.id}
+            />
+          )}
+        </>
       )}
       <p>
         所属:{' '}
@@ -2064,7 +2336,15 @@ function TableEditor({
         </button>
       </div>
       <div className="section-heading">
-        <h3>項目とキー</h3>
+        <ModelerGridExport
+          projectId={projectId}
+          document={document}
+          kind="fields"
+          label="項目一覧"
+          index={document.tables.indexOf(table)}
+        >
+          <h3>項目とキー</h3>
+        </ModelerGridExport>
         <button
           className="button secondary small"
           disabled={busy}
@@ -2111,7 +2391,11 @@ function TableEditor({
           field.id === 'IDUSER' &&
           invalidRetainedNativeSize(field);
         return (
-          <details className="field-definition" key={fieldIdentity(field)}>
+          <details
+            ref={fieldTarget?.field === field.id ? fieldDetails : undefined}
+            className="field-definition"
+            key={fieldIdentity(field)}
+          >
             <summary>
               <span className={keys.includes(field.id) ? 'key-badge' : 'field-badge'}>
                 {keys.includes(field.id) ? 'PK' : field.virtual ? '算' : '項'}
@@ -2153,6 +2437,14 @@ function TableEditor({
               style={{ border: 0, minWidth: 0 }}
             >
               <code>{field.id}</code>
+              {documentKind === 'design' && (
+                <ModelerFieldUses
+                  document={document}
+                  tableId={table.id}
+                  fieldId={field.id}
+                  navigateFunction={onNavigateFunction}
+                />
+              )}
               {documentKind === 'design' && (
                 <ModelerFieldProperties
                   document={document}

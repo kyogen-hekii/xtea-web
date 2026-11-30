@@ -108,9 +108,16 @@ export function semicolonTokens(text: string): string[] {
   return text.split(';').filter((token) => token !== '');
 }
 
+/** System.HTML:33–34. One pass: tokens inside a function's actual name are literal. */
+export function functionDocumentReferences(format: string, id: string, name: string): string[] {
+  return semicolonTokens(format).map((path) =>
+    path.replace(/&ID|&NAME/g, (token) => (token === '&ID' ? id : name)),
+  );
+}
+
 export type SystemSourceLink = {
   text: string;
-  /** urlはWebでも安全に開ける。file-pathは資料配信の契約が未実装、file-uriはブラウザが開けない。 */
+  /** 分類のみ。ブラウザのリンク検証とプロジェクト内解決は別途行う。 */
   kind: 'url' | 'file-path' | 'file-uri';
   linkable: boolean;
 };

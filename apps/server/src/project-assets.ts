@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { assetWriteSchema, portableAssetsSchema } from '@xtea/model';
 import { type ProjectStore } from '@xtea/storage';
 import { PortableAssetTransfers } from './portable-asset-transfers';
+import { readProjectResource } from './project-resource';
 import { requireCurrentOwner, type AuthEnvironment, type OwnerSessions } from './auth';
 
 function body<T extends z.ZodType>(schema: T) {
@@ -165,7 +166,7 @@ export function projectAssetRoutes(
         ),
     )
     .get('/api/projects/:id/assets/download', (c) => {
-      const asset = store.projectAsset(c.req.param('id'), c.req.query('path') ?? '');
+      const asset = readProjectResource(store, c.req.param('id'), c.req.query('path') ?? '');
       // Never render uploaded HTML/SVG/PDF/fonts in the application origin. All types
       // are inert downloads; preview consumers must opt in with their own sandbox.
       c.header('Content-Type', 'application/octet-stream');

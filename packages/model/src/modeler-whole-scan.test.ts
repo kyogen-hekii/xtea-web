@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { newDetail, newDocument, newField, newFunction, newTable } from './application';
+import { newNativeDefinition } from './native-definitions';
 import {
   nativeScanAttributes,
   modelerScanScopes,
@@ -340,6 +341,31 @@ describe('M17 canonical scan', () => {
     expect(result.sourceTree).toBe(doc.sourceTree);
     expect(result.functions[0]!.attributes.DocFile).toBe('NEXT');
     expect(result.diagrams[0]!.nodes[0]!.instance).toBe('NEXT');
+  });
+  it('opens absent descriptor text for manual editing without exposing structural or unknown XML', () => {
+    const doc = newDocument('design', 'D', 'Design');
+    const area = newNativeDefinition('SubjectArea', '$system', { ID: '1', Name: 'Workflow' });
+    const process = newNativeDefinition('DataflowNode', area.id, {
+      ID: '2',
+      Type: 'Process',
+      TaskID: '4',
+      Name: 'Mapped automatically',
+    });
+    doc.nativeDefinitions!.entries = [area, process];
+    const fields = scanEntries(doc).filter(({ address }) => address.ids[0] === process.id);
+    expect(fields.map(({ address, text }) => [address.attribute, text])).toEqual([
+      ['@Descriptions', ''],
+    ]);
+    const address = fields[0]!.address;
+    expect(editScanText(doc, { ...address, attribute: '@TaskID' }, '5')).toBeNull();
+    expect(editScanText(doc, { ...address, attribute: '@Unknown' }, '5')).toBeNull();
+    const updated = editScanText(doc, address, 'Action note')!;
+    expect(scanHits(updated, 'Action note')[0]!.address).toEqual(address);
+    expect(updated.nativeDefinitions!.entries[1]!.attributes).toMatchObject({
+      TaskID: '4',
+      Name: 'Mapped automatically',
+      Descriptions: 'Action note',
+    });
   });
   it('refuses forged identity/reference addresses, tampered preview and duplicate-ID owners', () => {
     const doc = design();

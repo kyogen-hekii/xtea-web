@@ -18,6 +18,7 @@ import {
   saveApplicationSchema,
   modelDocumentSchema,
   modelerDdlSettingsSchema,
+  modelerMatrixKinds,
   applyApplicationSchema,
   executeQuerySchema,
   recordValuesSchema,
@@ -44,6 +45,9 @@ import {
 } from '@xtea/model';
 import { LegacyImportError, exportLegacyDocument } from '@xtea/legacy-import';
 import { projectAssetRoutes } from './project-assets';
+import { modelerProjectRoutes } from './modeler-project';
+import { modelerImport, modelerImportSchema } from './modeler-import';
+import { modelerOutputRoutes } from './modeler-output-routes';
 import { projectBackupRoutes } from './project-backup';
 import { projectOperationRoutes } from './project-operations';
 import { projectUserRoutes } from './project-user-routes';
@@ -83,6 +87,7 @@ import {
   ProjectStore,
   applyModelerSqlitePreview,
   previewModelerSqlite,
+  exportModelerMatrix,
   StorageError,
   SqliteResourceRefusal,
   checkScriptSyntax,
@@ -906,7 +911,11 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
         : (/^\/api\/projects\/[^/]+\/content$/.test(c.req.path) && c.req.method === 'PUT') ||
             (c.req.path === '/api/imports' && c.req.method === 'POST') ||
             (/^\/api\/projects\/[^/]+\/application$/.test(c.req.path) && c.req.method === 'PUT') ||
-            (/^\/api\/projects\/[^/]+\/modeler\/sqlite-(?:preview|compare)$/.test(c.req.path) &&
+            (/^\/api\/projects\/[^/]+\/application\/save-as$/.test(c.req.path) &&
+              c.req.method === 'POST') ||
+            (/^\/api\/projects\/[^/]+\/modeler\/(?:sqlite-(?:preview|compare)|design-output|matrix-export|import-preview)$/.test(
+              c.req.path,
+            ) &&
               c.req.method === 'POST')
           ? importLimit(c, next)
           : /^\/api\/projects\/[^/]+\/legacy-data$/.test(c.req.path) && c.req.method === 'POST'
@@ -977,6 +986,8 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       );
     },
   );
+  app.route('/', modelerProjectRoutes(store, ownerSessions));
+  app.route('/', modelerOutputRoutes(store, ownerSessions));
   // Assets have a separate typed client to keep Hono's combined route type bounded.
   app.route(
     '/',
@@ -1390,6 +1401,12 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
         );
       },
     )
+    .post('/api/projects/:id/modeler/import-preview', jsonBody(modelerImportSchema), (c) => {
+      if (c.get('principal').role !== 'owner')
+        throw new StorageError('設計モデルが見つかりません。', 404);
+      store.get(c.req.param('id'));
+      return c.json(modelerImport(c.req.valid('json')));
+    })
     .post('/api/projects/:id/modeler/sqlite-preview', jsonBody(modelerSqlitePreviewSchema), (c) => {
       store.get(c.req.param('id'));
       const input = c.req.valid('json');
@@ -1407,7 +1424,57 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
         );
       },
     )
+    .post(
+      '/api/projects/:id/modeler/matrix-export',
+      jsonBody(
+        z
+          .object({
+            document: modelDocumentSchema,
+            kind: z.enum(modelerMatrixKinds).optional(),
+            kinds: z
+              .array(z.enum(modelerMatrixKinds))
+              .min(1)
+              .max(modelerMatrixKinds.length)
+              .optional(),
+          })
+          .strict()
+          .refine(({ kind, kinds }) => Boolean(kind) !== Boolean(kinds)),
+      ),
+      (c) => {
+        store.get(c.req.param('id'));
+        const { document, kind, kinds } = c.req.valid('json');
+        const bytes = exportModelerMatrix(document, kinds ?? [kind!]);
+        c.header('Cache-Control', 'no-store');
+        c.header('Content-Disposition', `attachment; filename="${kind ?? 'matrices'}.xlsx"`);
+        c.header(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+        return c.body(new Uint8Array(bytes));
+      },
+    )
     .get('/api/projects/:id/application', (c) => c.json(store.application(c.req.param('id'))))
+    .post(
+      '/api/projects/:id/application/save-as',
+      jsonBody(
+        projectInputSchema
+          .pick({ name: true })
+          .extend({
+            revision: saveApplicationSchema.shape.revision,
+            document: modelDocumentSchema,
+          })
+          .strict(),
+      ),
+      (c) => {
+        if (c.get('principal').role !== 'owner')
+          throw new StorageError('設計モデルが見つかりません。', 404);
+        const { revision, name, document } = c.req.valid('json');
+        return c.json(
+          { project: store.saveDesignAs(c.req.param('id'), revision, name, document) },
+          201,
+        );
+      },
+    )
     .get(
       '/api/projects/:id/application/export/:documentId',
       zValidator('query', z.object({ encoding: z.literal('utf8').optional() })),

@@ -1,6 +1,7 @@
 import { modelDocumentSchema, type ModelDocument, type ModelTable } from './application';
 import {
   isNativeXmlText,
+  nativeDefinitionHasUnmanagedMetadata,
   nativeDefinitionsOf,
   newNativeDefinition,
   type NativeDefinition,
@@ -331,34 +332,110 @@ export function setTableIOField(
       ])
     : document;
 }
-export function tableIOUses(document: ModelDocument, tableId: string) {
-  const target = resolveIOTable(document, tableId);
-  return entries(document)
-    .filter(
-      (entry): entry is IO => entry.kind === 'IOTable' && entry.attributes.TableID === tableId,
+/** IOTableField has no native SortKey or incoming business reference; order is XML child order. */
+export function editTableIOFieldStructure(
+  document: ModelDocument,
+  index: number,
+  ioId: string,
+  fieldId: string,
+  operation: 'add' | 'delete' | -1 | 1,
+) {
+  const io = exact(document, index, ioId);
+  const linked = tableIOFields(document, io);
+  const all = entries(document);
+  const siblings = all.filter(
+    (entry): entry is IOField => entry.kind === 'IOTableField' && entry.parentId === io.id,
+  );
+  const matches = siblings.filter((entry) => entry.attributes.FieldID === fieldId);
+  if (operation === 'add') {
+    if (
+      linked.target.status !== 'found' ||
+      !linked.rows.some((row) => row.field.id === fieldId && !row.ambiguous) ||
+      matches.length
     )
-    .map((io) => {
-      const owners = document.functions.flatMap((fn, index) =>
-        (fn.sourceNodeId ? `source-function:${fn.sourceNodeId}` : `function:${fn.id}`) ===
-        io.parentId
-          ? [index]
-          : [],
-      );
-      const fn = owners.length === 1 ? document.functions[owners[0]!] : undefined;
-      const internal =
-        target.status === 'found' && fn
-          ? (fn.group || fn.attributes.SubsystemID || '') ===
-            (target.table.group || target.table.attributes.SubsystemID || '')
-          : undefined;
-      return {
-        io,
-        owners,
-        targetStatus: target.status,
-        internal,
-        operations: flags
-          .filter((key) => io.attributes[key] === '+')
-          .map((key) => key.slice(2))
-          .join(''),
-      };
-    });
+      throw new Error('項目の参照が不明・重複、または既に存在しています。');
+    return put(document, [
+      ...all,
+      newNativeDefinition('IOTableField', io.id, { FieldID: fieldId, Descriptions: '' }),
+    ]);
+  }
+  if (matches.length !== 1) throw new Error('項目操作指示が不明・重複しています。');
+  const item = matches[0]!;
+  if (operation === 'delete') {
+    if (nativeDefinitionHasUnmanagedMetadata(document, item))
+      throw new Error('追加のXML情報を持つ項目操作を削除できません。');
+    return put(
+      document,
+      all.filter((entry) => entry.id !== item.id),
+    );
+  }
+  const other = siblings[siblings.indexOf(item) + operation];
+  if (!other) throw new Error('これ以上移動できません。');
+  return put(
+    document,
+    all.map((entry) => (entry.id === item.id ? other : entry.id === other.id ? item : entry)),
+  );
+}
+
+export type TableIOUse = {
+  io: IO;
+  owners: number[];
+  tableIndex?: number;
+  targetStatus: 'found' | 'missing' | 'ambiguous';
+  internal?: boolean;
+  operations: string;
+};
+
+/** Index by canonical identities. Raw business TableID resolves only when unique. */
+export function tableIOUseIndex(document: ModelDocument): Map<string, TableIOUse[]> {
+  const doc = resolveDesignFunctionProvenance(document);
+  const ownerIndex = new Map<string, number[]>();
+  const tableIndex = new Map<string, number[]>();
+  function add(map: Map<string, number[]>, key: string, index: number) {
+    const list = map.get(key);
+    if (list) list.push(index);
+    else map.set(key, [index]);
+  }
+  doc.functions.forEach((fn, index) =>
+    add(
+      ownerIndex,
+      fn.sourceNodeId ? `source-function:${fn.sourceNodeId}` : `function:${fn.id}`,
+      index,
+    ),
+  );
+  doc.tables.forEach((table, index) => add(tableIndex, table.id, index));
+  const byTable = new Map<string, TableIOUse[]>();
+  for (const io of entries(doc)) {
+    if (io.kind !== 'IOTable') continue;
+    const id = io.attributes.TableID ?? '';
+    const targets = id ? (tableIndex.get(id) ?? []) : [];
+    const index = targets.length === 1 ? targets[0] : undefined;
+    const table = index === undefined ? undefined : doc.tables[index];
+    const owners = ownerIndex.get(io.parentId) ?? [];
+    const fn = owners.length === 1 ? doc.functions[owners[0]!] : undefined;
+    const internal =
+      fn && table
+        ? (fn.group || fn.attributes.SubsystemID || '') ===
+          (table.group || table.attributes.SubsystemID || '')
+        : undefined;
+    const use: TableIOUse = {
+      io,
+      owners,
+      tableIndex: index,
+      targetStatus: table ? 'found' : targets.length ? 'ambiguous' : 'missing',
+      internal,
+      operations: flags
+        .filter((key) => io.attributes[key] === '+')
+        .map((key) => key.slice(2))
+        .join(''),
+    };
+    const list = byTable.get(id);
+    if (list) list.push(use);
+    else byTable.set(id, [use]);
+  }
+  return byTable;
+}
+
+export function tableIOUses(document: ModelDocument, tableId: string) {
+  return tableIOUseIndex(document).get(tableId) ?? [];
 }

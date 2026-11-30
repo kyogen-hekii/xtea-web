@@ -3,6 +3,7 @@ import {
   attachProcedureTool,
   detachProcedureTool,
   decodeLegacyEol,
+  ioDescription,
   editProcedureOperations,
   moveProcedureTool,
   procedureAssociations,
@@ -15,6 +16,7 @@ import {
   type ModelDocument,
   type ProcedureIO,
 } from '@xtea/model';
+import { ModelerIOPresentation } from './ModelerIOPresentation';
 
 const kindLabels: Record<ProcedureIO['kind'], string> = {
   IOPanel: 'パネル',
@@ -24,6 +26,7 @@ const kindLabels: Record<ProcedureIO['kind'], string> = {
 };
 export function ModelerProcedureLinks({
   document,
+  projectId,
   taskId,
   actionId,
   busy,
@@ -32,6 +35,7 @@ export function ModelerProcedureLinks({
   onNavigateFunction,
 }: {
   document: ModelDocument;
+  projectId: string;
   taskId: string;
   actionId: string;
   busy: boolean;
@@ -202,7 +206,7 @@ export function ModelerProcedureLinks({
                         .filter(([, value]) => value)
                         .map(
                           ([key, value]) =>
-                            `${key}: ${key === 'Descriptions' ? decodeLegacyEol(value!).split('@@TECHNICAL NOTES')[0] : decodeLegacyEol(value!)}`,
+                            `${key}: ${key === 'Descriptions' ? ioDescription(value!).description : decodeLegacyEol(value!)}`,
                         )
                         .join(' · ')}
                     </li>
@@ -212,9 +216,19 @@ export function ModelerProcedureLinks({
             </div>
           )}
           <p>説明</p>
-          <p className="procedure-description">
-            {procedureDescription(document, active.target) || '説明なし'}
-          </p>
+          {active.target.function.status === 'found' && active.target.io.status === 'found' ? (
+            <ModelerIOPresentation
+              key={active.target.io.entry.id}
+              fn={document.functions[active.target.function.index]!}
+              io={active.target.io.entry}
+              document={document}
+              projectId={projectId}
+            />
+          ) : (
+            <p className="procedure-description">
+              {procedureDescription(document, active.target) || '説明なし'}
+            </p>
+          )}
           <label>
             このアクションでの操作方法
             <textarea

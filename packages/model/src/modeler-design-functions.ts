@@ -108,6 +108,15 @@ function position(document: ModelDocument, index: number) {
     throw new Error('元定義の識別子が曖昧です');
   return fn;
 }
+function appendCopiesInSourceOrder(
+  entries: NativeDefinition[],
+  copies: NativeDefinition[],
+  remap: Map<string, string>,
+): NativeDefinition[] {
+  // Styles are applied in XML order; the graph traversal itself runs backwards.
+  const byId = new Map(copies.map((entry) => [entry.id, entry]));
+  return [...entries, ...entries.flatMap((entry) => byId.get(remap.get(entry.id) ?? '') ?? [])];
+}
 function referenceCount(document: ModelDocument, id: string): number {
   const definitions = nativeDefinitionsOf(document).entries;
   const canonical = definitions.filter(
@@ -283,7 +292,7 @@ export function copyDesignFunction(
         progress = true;
       }
     }
-    entries = [...entries, ...children];
+    entries = appendCopiesInSourceOrder(entries, children, parents);
   } else {
     const parents = new Map<string, string>([[`function:${fn.id}`, `function:${id}`]]);
     const remaining = [...entries];
@@ -307,7 +316,7 @@ export function copyDesignFunction(
         progress = true;
       }
     }
-    entries = [...entries, ...children];
+    entries = appendCopiesInSourceOrder(entries, children, parents);
   }
   const copied: ModelFunction = structuredClone(fn);
   copied.id = id;
