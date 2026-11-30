@@ -40,6 +40,27 @@ The specs also started `tsx tools/subdb.ts` for each sub-DB bind. That transpile
 - `operational-history.test.ts` + `application-list-lifecycle.test.ts`: 41/41.
 - After `npm run build`, the five specs above at `--workers=4 --retries=0`: 54/54 passed.
 
+## Full gate f1fddfeb (Windows): one more timeout
+
+`npm run gate -- --full` on `f1fddfeb` passed tooling, check, build, preflight and all units (24167). E2E stopped at its first failure:
+
+- `detail-row-add.spec.ts` "XF310 candidates page after filtering and restore the active page" timed out at 60 s.
+- The trace shows the test reached its last step (row Q200 staged).
+- Seeding the 204 candidates took 37 s under four workers (22 s alone).
+- Each candidate list/page reply took about 5 s of server time.
+
+Attempts and outcome:
+
+- Seeding cannot run concurrently. On one tab it is refused ("単票の操作を続行できません。"). On separate tabs the writes conflict at the shared Session checkpoint.
+- The test therefore keeps sequential seeding, and its budget is now 120 s (58f3839c).
+- Verified: the whole spec passes at `--workers=4 --retries=0` (25/25).
+
+**Open product issue (performance):** listing XF310 AddRowList candidates costs about 25 ms per source row.
+
+- 3 candidates take 0.1 s; 204 candidates take about 5 s for every list, page or search reply, even with one worker.
+- The path is `aggregateAdditionSourceSteps` (`packages/storage/src/application-runtime.ts`). It reads up to 1000 rows through `listRecordSteps(..., 'AR', ...)` on the interactive rule path, then filters by the header mapping and slices one 200-row page.
+- Likely cost: per-row rule/VM stepping. Profile it, and push the header-mapping filter and paging into SQL when no reference or virtual condition needs post-filtering.
+
 ## Remaining
 
 - `runtime-restored-prompts` and `s12-runtime-admission` were not edited. They pass once startup no longer blocks. Recheck them in the full gate.
