@@ -30,6 +30,7 @@ function setup(prefix: string, failingClose = false, loginSource?: string) {
       loginSource ??
         `
       var status = session.getStatus();
+      if (session.status !== status) throw Error('Session status alias mismatch');
       if (status === 'ACT') {
         var startupBinding = 'binding:' + session.getSessionID();
         session.setAttribute('S11_startStatus', status);

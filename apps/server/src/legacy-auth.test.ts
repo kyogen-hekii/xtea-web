@@ -445,7 +445,9 @@ test('version-one strong account storage upgrades additively without changing it
     const source = h.store.legacyAccount(h.id, 'alice')!;
     h.users.create(h.id, source.profile, await credentials.createStrongCredential('strong only'));
     const db = new DatabaseSync(join(h.root, '.xtea-project-users.sqlite3'));
-    db.exec('DROP TABLE legacy_accounts; DROP TABLE legacy_policy; PRAGMA user_version=1');
+    db.exec(
+      'DROP TABLE project_login; DROP TABLE legacy_accounts; DROP TABLE legacy_policy; PRAGMA user_version=1',
+    );
     db.close();
     const before = h.users.authentication(h.id, 'alice')!;
     expect(await h.sessions.login(h.id, 'alice', 'password')).toBeUndefined();

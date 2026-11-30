@@ -1397,9 +1397,17 @@ export class RuntimeSessions {
     if (this.recoveryError) return this.waitForRevocations();
     if (this.revocationFailed) throw Error('Runtime session cleanup failed.');
   }
+  revokeProjectAccess(project: string, userId?: string) {
+    for (const [key, session] of this.sessions)
+      if (
+        session.project === project &&
+        (userId === undefined || session.snapshot.user.id === userId)
+      )
+        this.revoke(key);
+  }
   private snapshot(project: string, id: string) {
     try {
-      const snapshot = this.users.authentication(project, id);
+      const snapshot = this.users.authentication(project, id, true);
       if (!snapshot?.legacySource) return snapshot;
       const legacy = this.store.legacyAccount(project, id);
       if (!legacy || legacy.source !== snapshot.legacySource) return undefined;
@@ -1419,6 +1427,7 @@ export class RuntimeSessions {
   private async migrateLegacy(project: string, id: string, password: string) {
     const charset = this.users.legacyCharset(project);
     if (!charset) return;
+    const policy = this.users.loginPolicy(project);
     // Work policy belongs to the project, not a row whose presence, validity or
     // digest shape could otherwise become a synchronous account-existence oracle.
     const { document } = this.store.authorizationDefinition(project);
@@ -1444,6 +1453,7 @@ export class RuntimeSessions {
       legacy.source !== JSON.stringify([document.id, document.attributes.UserTable]) ||
       legacy.format !== document.attributes.HashFormat ||
       verification !== 'verified' ||
+      !policy.enabled ||
       !valid({ ...legacy.profile, revision: 1 }, this.now()) ||
       !this.store.runtimeLoginAllowed(project, id)
     )
@@ -1451,6 +1461,7 @@ export class RuntimeSessions {
     const credential = await createStrongCredential(password);
     if (
       this.users.legacyCharset(project) !== charset ||
+      !isDeepStrictEqual(this.users.loginPolicy(project), policy) ||
       !this.store.runtimeLoginAllowed(project, id)
     )
       return;
@@ -1776,9 +1787,7 @@ export class RuntimeSessions {
         } catch {
           return false;
         }
-        for (const [key, session] of this.sessions)
-          if (session.project === principal.project && session.snapshot.user.id === principal.id)
-            this.revoke(key);
+        this.revokeProjectAccess(principal.project, principal.id);
         await this.waitForRevocations();
         return true;
       })) ?? false

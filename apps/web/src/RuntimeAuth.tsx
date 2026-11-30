@@ -90,6 +90,7 @@ export function RuntimeLogin({
             </button>
           </fieldset>
         </form>
+        <p>パスワードを忘れた場合は、プロジェクトの所有者に再設定を依頼してください。</p>
         <button className="text-button" disabled={busy} onClick={onBack}>
           所有者ログインに戻る
         </button>
@@ -147,7 +148,7 @@ export function RuntimeAccount({
       <details className="runtime-account-settings">
         <summary>アカウント設定</summary>
         <section className="auth-panel">
-          <p>新しいパスワードは5文字以上にしてください。</p>
+          <p>新しいパスワードは5文字以上にしてください。変更後はログインし直してください。</p>
           {error && <Notice>{error}</Notice>}
           <form aria-label="パスワード変更" onSubmit={(event) => void change(event)}>
             <fieldset className="form-fields" disabled={busy || loggingOut}>

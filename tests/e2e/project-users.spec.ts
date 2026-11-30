@@ -2,6 +2,25 @@ import { expect, test } from './support/owner-test';
 import { executionFixture } from '../fixtures/execution';
 import { reloadSettled } from './support/settle';
 
+test('owner can suspend and resume project user login from the administration panel', async ({
+  page,
+}) => {
+  const created = await page.request.post('/api/projects', { data: { name: 'Login policy' } });
+  expect(created.ok()).toBe(true);
+  const project = (await created.json()).project.id as string;
+  await page.goto('/#/projects/' + project);
+  const users = page.getByRole('region', { name: 'プロジェクト利用者' });
+  await users.getByRole('button', { name: '利用者を管理' }).click();
+  const policy = users.getByRole('region', { name: '利用者ログイン制御' });
+  await policy.getByRole('button', { name: '利用者ログインを停止', exact: true }).click();
+  await expect(policy).toContainText('状態: 停止中');
+  await reloadSettled(page);
+  await users.getByRole('button', { name: '利用者を管理' }).click();
+  await expect(policy).toContainText('状態: 停止中');
+  await policy.getByRole('button', { name: '利用者ログインの停止を解除', exact: true }).click();
+  await expect(policy).toContainText('状態: 停止なし');
+});
+
 test('owner manages project users and disabled users cannot authenticate', async ({
   page,
   browser,

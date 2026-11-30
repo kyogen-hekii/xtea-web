@@ -145,6 +145,12 @@ function ApplicationRunnerContent({
       if (result.ended !== true) throw Error('セッションの終了を確認できませんでした。');
       if (!onSessionEnd()) return;
       setActive(undefined);
+      setError(
+        ('closingScriptFailed' in result && result.closingScriptFailed === true) ||
+          ('cleanupFailed' in result && result.cleanupFailed === true)
+          ? 'セッションは終了しましたが、終了スクリプトまたは後処理に失敗しました。'
+          : '',
+      );
       setEnded(true);
       setHistory([]);
       setParameters(undefined);
@@ -246,6 +252,7 @@ function ApplicationRunnerContent({
     return (
       <div className="empty-state">
         <h2>セッションを終了しました</h2>
+        {error && <Notice>{error}</Notice>}
         <button className="button primary" onClick={() => setEnded(false)}>
           アプリを開く
         </button>

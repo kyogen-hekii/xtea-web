@@ -1103,7 +1103,7 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       return status ? c.json({ status, attemptId }) : c.json(unavailable, 404);
     });
   app.route('/', recovery);
-  app.route('/', projectUserRoutes(store, ownerSessions));
+  app.route('/', projectUserRoutes(store, ownerSessions, runtimeSessions));
   app.route('/', hostAccessRoutes(store, ownerSessions));
   app.route('/', sqlCompatibilityContextRoutes(store, ownerSessions));
   app.route('/', hostFeedbackRoutes(store));

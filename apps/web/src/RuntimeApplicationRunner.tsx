@@ -422,6 +422,7 @@ function RuntimeRunnerContent({ id, onSessionEnd }: { id: string; onSessionEnd: 
         {shownNotice && <Notice>{shownNotice}</Notice>}
         {startAcknowledgement}
         <h2>セッションを終了しました</h2>
+        {error && <Notice>{error}</Notice>}
         <button
           className="button primary"
           disabled={startGuard.phase !== 'idle'}
@@ -492,6 +493,12 @@ function RuntimeRunnerContent({ id, onSessionEnd }: { id: string; onSessionEnd: 
       assertRuntimeFetchActive(fetcher);
       if (!current()) return;
       retirement.confirmSessionEnd();
+      setError(
+        ('closingScriptFailed' in result && result.closingScriptFailed === true) ||
+          ('cleanupFailed' in result && result.cleanupFailed === true)
+          ? 'セッションは終了しましたが、終了スクリプトまたは後処理に失敗しました。'
+          : '',
+      );
       setProjection(undefined);
       setEnded(true);
     } catch (cause) {

@@ -1791,11 +1791,9 @@ export class ProjectStore {
             '実行セッション数の上限です。不要なセッションを終了してください。',
             422,
           );
-        if (previous && !reusable) {
-          this.sessionWorkspaces.discard(previous.id);
-          this.invalidateListingCache(id, owner);
-          this.hostFeedbackJournal.clearClient(id, owner);
-        }
+        // A new revision/principal may fail startup. Retire the stale lifetime
+        // first, rather than leaving metadata pointing at a disposed workspace.
+        if (previous && !reusable) this.retireApplicationSession(id, owner);
         bindCredentialSqlPolicy(db, active.document, identity.runtime);
         const session = reusable
           ? structuredClone(previous)

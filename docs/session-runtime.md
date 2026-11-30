@@ -4,19 +4,20 @@
 
 ## 起動・分離・取消
 
-最初の実行APIで、そのブラウザー・プロジェクト・適用済み定義の版に対応するセッションを作る。共有関数をロードし、原本またはWeb定義の `LoginScript` をQuickJSで実行する。ブラウザー識別子はHttpOnly / SameSite=StrictのCookie。ユーザーの認証情報ではない。同じブラウザープロファイルのタブは共有し、別ブラウザーと別プロジェクトは分離する。
+最初の実行APIで、認証セッション・ブラウザー・タブ・プロジェクト・適用済み定義の版に対応する実行セッションを作る。ブラウザー識別子はHttpOnly / SameSite=StrictのCookieで、認証情報ではない。Driver UIはタブ識別子を送り、同じ認証Cookieを使うタブ間でも実行状態を分離する。タブ識別子なしのAPI呼出は従来どおりブラウザー単位。原本またはWeb定義の `LoginScript` をQuickJSで実行する。`ScriptFunctions` は機能/表のスクリプト本文に連結する。固定公開ソースのSession.java:801–807,2563–2565に従い、LoginScriptには暗黙に連結しない。
 
-初期化は一度だけ。通常の画面切替・読取・更新では属性を保持し、下書き保存でも初期化しない。新しい定義の適用、明示的な「セッションを終了」後の再開、Cookieの消去、サーバー再起動で新規になる。セッションはサーバーのメモリに保持し、最大1000件。ブラウザーを閉じた通知による回収、期限管理、原本の終了時スクリプト・セッションログは未実装。
+初期化は一度だけ。通常の画面切替・読取・更新では属性を保持し、下書き保存でも初期化しない。新しい定義の適用、明示的な「セッションを終了」後の再開、Cookieの消去、サーバー再起動で新規になる。セッションはサーバーのメモリに保持し、最大1000件。新しい版で起動に失敗しても、旧版の状態や初期化途中の属性は公開しない。認証側の期限切れ、資格情報・認証主体の変更は既存S12の取消経路を通る。ブラウザーを閉じた瞬間の回収と原版のSessionTable/SessionDetailTableログは未実装。
 
 HTTPの独立したリクエスト・ログイン初期化は作業用属性を複製し、成功後に公開する。実行中の共有Sessionでは、Session.java:4289–4298のattributeMapをJDBC書込と区別する。FIX-1113b: Evaluator CHECKのBC属性、通常のBC/AC/BU/AU属性はSQL保存点・呼出元の例外・取消・明示rollbackで巻き戻さない（原版3297–3328はJDBCのみを戻す）。業務更新・監査・版・未公開出力は従来どおり全取消する。ログインからのTableOperatorは現時点ではSelect / Countのみで、外部副作用は許可していない。QuickJSのメモリ・時間制限、API呼出1000回、属性1000件・キー200文字・値16384文字の制限を設ける。
 
-利用者テーブルが指定された定義では、認証・ユーザー属性が未対応であることを画面に表示する。存在しないSession API・プロパティの参照は名前を示して失敗させる。未認証の利用者番号等を補って実行することはしない。
+利用者の公開属性（ID・氏名・社員番号・メールアドレス）はS12の信頼済み主体から取得する。未認証の利用者番号等を補って実行することはしない。認証属性のスクリプトからの変更は拒否する。存在しないSession API・プロパティは名前を示して失敗する。
 
 ## 対応API
 
 | 領域 | メソッドと意味 |
 | --- | --- |
-| セッション | getSessionID / sessionID、getAttribute、setAttribute、getFunctionName。setAttributeはキー・値をtrimする。未設定getAttributeはnull |
+| セッション | getSessionID / sessionID、getStatus / status、getAttribute、setAttribute、getFunctionName。setAttributeはJava String.trim相当でキー・値を処理する。未設定getAttributeはnull、未知の機能IDの名称は空文字 |
+| メタデータ | databaseName、fileFolder、fileName、imageFileFolder、logFileFolder、outputFolder、adminEmail、subDBListSizeと対応getter、getSubDBName。DBや定義の名前は仮想識別子で、接続文字列・ホストパス・ファイルアクセスの許可ではない。ネイティブの絶対ディレクトリ指定と資格情報、任意のJVMシステムプロパティの読取は拒否する |
 | システム変数 | getSystemVariantString / Integer / Float、setSystemVariant。定義のVariantsTableを参照し、IDVARIANT・TXTYPE・TXVALUE（更新時はTXNAME・UPDCOUNTER）を解釈する。テーブルIDは固定しない。未登録は空文字/0。無効な数値・重複IDは失敗。FloatはJava float相当の精度 |
 | 税額 | getTaxAmount(date, amount[, category])。定義のTaxTableのDTSTART / VLTAXRATE、区分指定時はKBKAZEIを参照。指定日以下で最新の開始日の率を選ぶ。開始日より前/該当区分なし/空日付は0。テーブル名や現在の税率を本体に埋め込まない |
 | 現在日時 | getToday / today、getThisMonth / thisMonth、getTimeStamp / timeStamp。サーバーOSのローカル日時。セッション開始日に固定せず呼出時点の値 |
@@ -73,7 +74,7 @@ Integer/FloatはTXTYPEをtrimした値が厳密に`NUMBER`のときのみ解析�
 
 ## 検索条件
 
-`VALUE(SESSION_ATTRIBUTE:名前)` を初期検索条件に解決する。検索に実際に使った初期値をAPIが返し、画面に表示する。リセットもサーバー上の現在の属性を使う。変更不可/非表示条件の改変はサーバーで拒否する。未設定属性を空文字にして条件を外さない。編集可能な条件は明示的な入力で置換できる。`USER_ATTRIBUTE` は利用者選択・認証の実装待ち。
+`VALUE(SESSION_ATTRIBUTE:名前)` を初期検索条件に解決する。検索に実際に使った初期値をAPIが返し、画面に表示する。リセットもサーバー上の現在の属性を使う。変更不可/非表示条件の改変はサーバーで拒否する。未設定属性を空文字にして条件を外さない。編集可能な条件は明示的な入力で置換できる。`USER_ATTRIBUTE` はS12の認証済み属性を参照する。
 
 ## 根拠と検証
 
@@ -83,4 +84,6 @@ Integer/FloatはTXTYPEをtrimした値が厳密に`NUMBER`のときのみ解析�
 
 税額テストでは任意のテーブルIDと課税区分、率の開始日境界、ゼロ/負数、32ビット浮動小数の丸めとint範囲、QuickJS経由の実行を確認する。
 
-認証、終了時処理、配布版との為替・税額・区分の全境界比較、日時オフセット、ダイアログ、進捗、外部I/O、全Java互換は未完了。採番の基本実装・独立確定・Windowsの並列/復旧試験を追加したが、全異常系と移送/復元は残る。Session APIを一括して互換済みとはしない。
+明示終了は確定後に同じLoginScriptを `END` で評価する。ネイティブの機能終了コード99を記録した場合は `ERR`。競合時は確定も終了時評価もしない。終了スクリプトが失敗しても確定は取り消さず、画面に通知する。取消・権限失効・サーバー停止は破棄で、終了スクリプトは実行しない。
+
+所有者は「プロジェクト利用者」で再設定・有効期間/無効化・プロジェクト単位のログイン停止を管理できる。Webの停止は旧定義の `LOGIN_PERMITTED` と独立した追加条件で、既存の利用者セッションも終了する。旧 `LOGIN_PERMITTED` は従来どおり新規ログインの条件。パスワードを生成して表示・送信せず、確認入力された新しい値を強いハッシュに置換する。詳細・残件は [M2-SESSION](tasks/M2-SESSION.md)。Session APIを一括して互換済みとはしない。

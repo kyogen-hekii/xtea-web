@@ -5,6 +5,7 @@ import { errorMessage } from './api';
 import { Loading, Notice } from './components';
 
 type Draft = Omit<ProjectUser, 'revision' | 'validUntil'> & { validUntil: string };
+type LoginPolicy = { enabled: boolean; revision: number };
 const blank = (): Draft => ({
   id: '',
   name: '',
@@ -34,10 +35,11 @@ async function request<T>(path: string, method = 'GET', input?: unknown): Promis
   return data as T;
 }
 
-/** Only the owner can provision project users; execution remains closed until grants are enforced. */
+/** Owner-only project-user and login administration. */
 export function ProjectUsers({ id }: { id: string }) {
   const [open, setOpen] = useState(false);
   const [users, setUsers] = useState<ProjectUser[]>([]);
+  const [loginPolicy, setLoginPolicy] = useState<LoginPolicy>();
   const [legacyUsers, setLegacyUsers] = useState<Omit<ProjectUser, 'revision'>[]>([]);
   const [legacyReset, setLegacyReset] = useState(false);
   const [charset, setCharset] = useState('');
@@ -50,6 +52,7 @@ export function ProjectUsers({ id }: { id: string }) {
   const [notice, setNotice] = useState('');
   const path = '/api/projects/' + encodeURIComponent(id) + '/users';
   async function load() {
+    setLoginPolicy(await request<LoginPolicy>(path + '/login-policy'));
     const result = await request<{ users: ProjectUser[] }>(path);
     setUsers(result.users);
     const legacy = await request<{ charset: string; accounts: Omit<ProjectUser, 'revision'>[] }>(
@@ -64,6 +67,26 @@ export function ProjectUsers({ id }: { id: string }) {
     setError('');
     try {
       await load();
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function toggleLogin() {
+    if (busy || !loginPolicy) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const policy = await request<LoginPolicy>(path + '/login-policy', 'PUT', {
+        enabled: !loginPolicy.enabled,
+        revision: loginPolicy.revision,
+      });
+      setLoginPolicy(policy);
+      setNotice(
+        policy.enabled ? '利用者ログインの停止を解除しました。' : '利用者ログインを停止しました。',
+      );
     } catch (failure) {
       setError(errorMessage(failure));
     } finally {
@@ -144,6 +167,9 @@ export function ProjectUsers({ id }: { id: string }) {
         利用者は許可されたメニューを実行できます。旧利用者の属性・権限・有効期間は適用済み利用者テーブルで管理します。
       </p>
       <p>利用者の認証情報はプロジェクトのバックアップには含まれません。</p>
+      <p>
+        パスワードを忘れた利用者には再設定を行ってください。現在のパスワードは表示・送信されません。
+      </p>
       {!open ? (
         <button className="button secondary" onClick={() => void show()}>
           利用者を管理
@@ -156,6 +182,18 @@ export function ProjectUsers({ id }: { id: string }) {
           <button type="button" className="text-button" disabled={busy} onClick={() => void show()}>
             一覧を更新
           </button>
+          {loginPolicy && (
+            <section aria-label="利用者ログイン制御">
+              <p>状態: {loginPolicy.enabled ? '停止なし' : '停止中'}</p>
+              <p>
+                停止すると、このプロジェクトの利用者セッションと未確定の処理が終了します。所有者と旧定義の
+                LOGIN_PERMITTED 設定には影響しません。
+              </p>
+              <button type="button" disabled={busy} onClick={() => void toggleLogin()}>
+                {loginPolicy.enabled ? '利用者ログインを停止' : '利用者ログインの停止を解除'}
+              </button>
+            </section>
+          )}
           <ul aria-label="利用者一覧">
             {users.map((user) => (
               <li key={user.id}>

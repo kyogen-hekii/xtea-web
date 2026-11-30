@@ -27,6 +27,7 @@ const table = `CREATE TABLE project_users (
 ) STRICT`;
 const legacyTable = `CREATE TABLE legacy_accounts (project_id TEXT NOT NULL, user_id TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(project_id,user_id)) STRICT`;
 const policyTable = `CREATE TABLE legacy_policy (project_id TEXT PRIMARY KEY, charset TEXT NOT NULL) STRICT`;
+const loginTable = `CREATE TABLE project_login (project_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)), revision INTEGER NOT NULL CHECK (revision >= 1)) STRICT`;
 export const legacyCharsets = [
   'UTF-8',
   'US-ASCII',
@@ -95,14 +96,15 @@ function validateSchema(db: DatabaseSync) {
     .prepare("SELECT type,name,sql FROM sqlite_schema WHERE substr(name,1,7) <> 'sqlite_'")
     .all();
   if (
-    ![1, 2].includes(Number(version)) ||
+    ![1, 2, 3].includes(Number(version)) ||
     applicationId !== appId ||
-    objects.length !== (version === 1 ? 1 : 3) ||
+    objects.length !== (version === 1 ? 1 : version === 2 ? 3 : 4) ||
     objects.find((item) => item.name === 'project_users')?.type !== 'table' ||
     objects.find((item) => item.name === 'project_users')?.sql !== table ||
-    (version === 2 &&
+    (version !== 1 &&
       (objects.find((item) => item.name === 'legacy_accounts')?.sql !== legacyTable ||
-        objects.find((item) => item.name === 'legacy_policy')?.sql !== policyTable))
+        objects.find((item) => item.name === 'legacy_policy')?.sql !== policyTable)) ||
+    (version === 3 && objects.find((item) => item.name === 'project_login')?.sql !== loginTable)
   )
     throw corrupt();
 }
@@ -129,6 +131,24 @@ function storeIdentity(root: string): string | undefined {
     file.ino,
     file.birthtimeNs,
   ].join(':');
+}
+
+const defaultLogin = () => ({ enabled: true, revision: 0 });
+function readLoginPolicy(db: DatabaseSync, project: string) {
+  if (db.prepare('PRAGMA user_version').get()?.user_version !== 3) return defaultLogin();
+  const row = db
+    .prepare('SELECT enabled,revision FROM project_login WHERE project_id=?')
+    .get(project);
+  if (!row) return defaultLogin();
+  const { enabled, revision } = row;
+  if (
+    (enabled !== 0 && enabled !== 1) ||
+    typeof revision !== 'number' ||
+    !Number.isSafeInteger(revision) ||
+    revision < 1
+  )
+    throw corrupt();
+  return { enabled: enabled === 1, revision };
 }
 
 export class ProjectUsers {
@@ -182,19 +202,25 @@ export class ProjectUsers {
           db.exec(table);
           db.exec(legacyTable);
           db.exec(policyTable);
-          db.exec(`PRAGMA application_id = ${appId}; PRAGMA user_version = 2`);
+          db.exec(loginTable);
+          db.exec(`PRAGMA application_id = ${appId}; PRAGMA user_version = 3`);
           db.exec('COMMIT');
         } finally {
           if (db.isTransaction) db.exec('ROLLBACK');
         }
       }
       validateSchema(db);
-      if (!readOnly && db.prepare('PRAGMA user_version').get()?.user_version === 1) {
+      if (!readOnly && db.prepare('PRAGMA user_version').get()?.user_version !== 3) {
         db.exec('BEGIN IMMEDIATE');
         try {
-          db.exec(legacyTable);
-          db.exec(policyTable);
-          db.exec('PRAGMA user_version = 2');
+          validateSchema(db);
+          const version = db.prepare('PRAGMA user_version').get()?.user_version;
+          if (version === 1) {
+            db.exec(legacyTable);
+            db.exec(policyTable);
+          }
+          if (version !== 3) db.exec(loginTable);
+          db.exec('PRAGMA user_version = 3');
           db.exec('COMMIT');
         } finally {
           if (db.isTransaction) db.exec('ROLLBACK');
@@ -224,7 +250,7 @@ export class ProjectUsers {
     }
   }
   /** Revalidate schema and row together in a read transaction, without creating a store. */
-  authentication(project: string, id: string): UserAuthSnapshot | undefined {
+  authentication(project: string, id: string, forRuntime = false): UserAuthSnapshot | undefined {
     const before = storeIdentity(this.root);
     if (!before) return undefined;
     const snapshot = this.withDb(
@@ -233,13 +259,15 @@ export class ProjectUsers {
         db.exec('BEGIN');
         try {
           validateSchema(db);
+          const policy = forRuntime ? readLoginPolicy(db, project) : undefined;
+          if (policy && !policy.enabled) return undefined;
           const row = db
             .prepare('SELECT * FROM project_users WHERE project_id = ? AND user_id = ?')
             .get(project, id) as unknown as Row | undefined;
           if (!row) return undefined;
           const user = publicUser(row);
           const legacy =
-            db.prepare('PRAGMA user_version').get()?.user_version === 2
+            db.prepare('PRAGMA user_version').get()?.user_version !== 1
               ? db
                   .prepare('SELECT source FROM legacy_accounts WHERE project_id=? AND user_id=?')
                   .get(project, id)?.source
@@ -254,7 +282,9 @@ export class ProjectUsers {
             user,
             salt: Buffer.from(row.salt),
             verifier: Buffer.from(row.verifier),
-            credentialTag: createHash('sha256').update(row.salt).update(row.verifier).digest('hex'),
+            credentialTag:
+              createHash('sha256').update(row.salt).update(row.verifier).digest('hex') +
+              (policy ? ':' + policy.revision : ''),
             store: before,
           };
         } finally {
@@ -278,6 +308,34 @@ export class ProjectUsers {
         ).map(publicUser),
       [],
       true,
+    );
+  }
+  loginPolicy(project: string) {
+    return this.withDb(false, (db) => readLoginPolicy(db, project), defaultLogin(), true);
+  }
+  setLoginPolicy(project: string, enabled: boolean, revision: number) {
+    return this.withDb(
+      true,
+      (db) => {
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          const current = readLoginPolicy(db, project);
+          if (current.revision !== revision || revision >= Number.MAX_SAFE_INTEGER)
+            throw new StorageError(
+              'ログイン制御が別の画面で変更されました。一覧を更新してください。',
+              409,
+            );
+          if (enabled === current.enabled) return current;
+          db.prepare(
+            'INSERT INTO project_login VALUES (?,?,?) ON CONFLICT(project_id) DO UPDATE SET enabled=excluded.enabled,revision=excluded.revision',
+          ).run(project, enabled ? 1 : 0, revision + 1);
+          db.exec('COMMIT');
+          return { enabled, revision: revision + 1 };
+        } finally {
+          if (db.isTransaction) db.exec('ROLLBACK');
+        }
+      },
+      undefined as never,
     );
   }
   legacyCharset(project: string): string | undefined {

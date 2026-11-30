@@ -11,14 +11,19 @@ import { ProjectStore, StorageError } from '@xtea/storage';
 import { requireCurrentOwner, type AuthEnvironment, type OwnerSessions } from './auth';
 import { createStrongCredential } from './owner-credentials';
 import { ProjectUsers, legacyCharsets } from './project-users';
+import type { RuntimeSessions } from './runtime-auth';
 
 const body = <T extends z.ZodType>(schema: T) =>
   zValidator('json', schema, (result, c) => {
     if (!result.success) return c.json({ error: '利用者の入力内容を確認してください。' }, 422);
   });
 
-/** Owner-only provisioning; runtime-user login remains disabled until its admission boundary exists. */
-export function projectUserRoutes(store: ProjectStore, sessions: OwnerSessions) {
+/** Owner-only provisioning, recovery and project-wide runtime admission control. */
+export function projectUserRoutes(
+  store: ProjectStore,
+  sessions: OwnerSessions,
+  runtime: RuntimeSessions,
+) {
   const users = new ProjectUsers(store.root);
   let deriving = 0;
   async function derive(password: string) {
@@ -31,6 +36,34 @@ export function projectUserRoutes(store: ProjectStore, sessions: OwnerSessions) 
     }
   }
   return new Hono<AuthEnvironment>()
+    .get('/api/projects/:id/users/login-policy', (c) => {
+      requireCurrentOwner(c, sessions);
+      const project = c.req.param('id');
+      store.get(project);
+      c.header('Cache-Control', 'no-store');
+      return c.json(users.loginPolicy(project));
+    })
+    .put(
+      '/api/projects/:id/users/login-policy',
+      body(
+        z
+          .object({
+            enabled: z.boolean(),
+            revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+          })
+          .strict(),
+      ),
+      (c) => {
+        requireCurrentOwner(c, sessions);
+        const project = c.req.param('id');
+        store.get(project);
+        const { enabled, revision } = c.req.valid('json');
+        const policy = users.setLoginPolicy(project, enabled, revision);
+        if (!policy.enabled) runtime.revokeProjectAccess(project);
+        c.header('Cache-Control', 'no-store');
+        return c.json(policy);
+      },
+    )
     .get('/api/projects/:id/users', (c) => {
       requireCurrentOwner(c, sessions);
       store.get(c.req.param('id'));
@@ -130,7 +163,9 @@ export function projectUserRoutes(store: ProjectStore, sessions: OwnerSessions) 
             409,
           );
       }
-      return c.json({ user: users.edit(project, profile, revision) });
+      const user = users.edit(project, profile, revision);
+      runtime.revokeProjectAccess(project, user.id);
+      return c.json({ user });
     })
     .post('/api/projects/:id/users/reset', body(resetProjectUserSchema), async (c) => {
       const project = c.req.param('id');
@@ -141,6 +176,8 @@ export function projectUserRoutes(store: ProjectStore, sessions: OwnerSessions) 
       const credential = await derive(password);
       requireCurrentOwner(c, sessions);
       store.get(project);
-      return c.json({ user: users.reset(project, id, revision, credential) });
+      const user = users.reset(project, id, revision, credential);
+      runtime.revokeProjectAccess(project, user.id);
+      return c.json({ user });
     });
 }

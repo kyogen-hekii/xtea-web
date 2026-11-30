@@ -1,5 +1,6 @@
 /** Guest-side adapters shared by table rules and suspendable XF000 execution. */
 import { evaluatorEnvironment } from './application-evaluator-environment';
+import { sessionMetadataProperties } from './application-session-metadata';
 import { fieldEnvironment } from './application-field-environment';
 import { mapEnvironment } from './application-map-environment';
 import { randomUUID } from 'node:crypto';
@@ -1063,6 +1064,9 @@ export function scriptHostEnvironment(
       return __restoreMapObject(child.returnMap,child.graph,'returned');
       ${borrowedXf000 ? '});' : ''}
     };
+    for (const [property, method] of Object.entries(${JSON.stringify(sessionMetadataProperties)})) {
+      Object.defineProperty(session, property, { get: () => session[method]() });
+    }
     Object.defineProperties(session, {
       today: { get: () => session.getToday() },
       thisMonth: { get: () => session.getThisMonth() },

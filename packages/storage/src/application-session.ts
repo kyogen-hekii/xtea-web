@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { hostOperation } from './host-access';
 import { bindCredentialSqlPolicy } from './connection-sql-policy';
 import { workspaceOperation } from './workspace-files';
+import { sessionMetadata } from './application-session-metadata';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   isDateEditCode,
@@ -264,8 +265,7 @@ export function sessionApi(
       ? undefined
       : (numberOperations?.[method] ?? independentSessionNumbers.get(db)?.[method]);
   const userAttribute = (name: keyof RuntimeUser) => {
-    if (!state.user)
-      throw new StorageError('この操作には利用者の選択・認証が必要です（S12未接続）。', 422);
+    if (!state.user) throw new StorageError('この操作には利用者の選択・認証が必要です。', 422);
     const value = state.user[name];
     if (value == null) throw new StorageError('利用者属性が初期化されていません: ' + name, 422);
     return value;
@@ -549,6 +549,7 @@ export function sessionApi(
     return result === 0 ? 0 : Math.max(-2147483648, Math.min(2147483647, result));
   };
   const methods: Record<string, (...args: unknown[]) => unknown> = {
+    ...sessionMetadata(document),
     ...Object.fromEntries(
       [
         'executeProgram',
@@ -582,7 +583,6 @@ export function sessionApi(
     getUserName: () => userAttribute('Name'),
     getUserEmployeeNo: () => userAttribute('EmployeeNo'),
     getUserEmailAddress: () => userAttribute('EmailAddress'),
-    getFileFolder: () => webProjectRoot,
     existsFile: (path) => workspaceOperation(db, 'exists', path),
     copyFile: (from, to) => workspaceOperation(db, 'copy', from, to),
     renameFile: (from, to) => workspaceOperation(db, 'rename', from, to),
@@ -595,12 +595,14 @@ export function sessionApi(
       return null;
     },
     getAttribute: (id) =>
-      Object.hasOwn(state.attributes, String(id)) ? (state.attributes[String(id)] ?? null) : null,
+      id != null && Object.hasOwn(state.attributes, String(id))
+        ? (state.attributes[String(id)] ?? null)
+        : null,
     setAttribute: (id, value) => {
       if (id == null || value == null)
         throw terminalHostError(new Error('セッション属性には文字列を指定してください。'));
-      const key = String(id).trim(),
-        text = String(value).trim();
+      const key = driverPromptTrim(String(id)),
+        text = driverPromptTrim(String(value));
       if (
         !key ||
         key.length > 200 ||

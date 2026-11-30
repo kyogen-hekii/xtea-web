@@ -49,3 +49,40 @@ test('session startup supplies the displayed date filter and ending a session re
   expect(restarted.id).not.toBe(first.id);
   expect(restarted.attributes.Starts).toBe('1');
 });
+
+test('ending a session reports a closing script error and can still open a fresh session', async ({
+  page,
+}) => {
+  const { project } = await (
+    await page.request.post('/api/projects', {
+      data: { name: 'Session ending report' },
+    })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  const definition = sessionFixture('ENDING');
+  definition.documents[0]!.scripts[0]!.text = `
+    if (session.status === 'END') throw Error('private closing error');
+    session.setAttribute('Starts','1');
+  `;
+  expect(
+    (await page.request.put(base + '/application', { data: { revision: 0, definition } })).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: 'ENDING' },
+      })
+    ).ok(),
+  ).toBe(true);
+  const before = (await (await page.request.get(base + '/execute')).json()).session.id;
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: 'セッションを終了', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'セッションを終了しました' })).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('終了スクリプトまたは後処理に失敗');
+  await expect(page.getByText('private closing error')).toHaveCount(0);
+  await page.getByRole('button', { name: 'アプリを開く', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'セッションを終了', exact: true })).toBeVisible();
+  const after = (await (await page.request.get(base + '/execute')).json()).session;
+  expect(after.id).not.toBe(before);
+  expect(after.attributes.Starts).toBe('1');
+});

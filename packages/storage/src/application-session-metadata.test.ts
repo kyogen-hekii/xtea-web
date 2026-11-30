@@ -1,0 +1,128 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test } from 'vitest';
+import { executionFixture } from '../../../tests/fixtures/execution';
+import { ProjectStore } from './index';
+
+const script = (event: string, text: string) => ({
+  id: event,
+  name: event,
+  event,
+  phase: '',
+  attributes: {},
+  text,
+});
+
+test('session metadata stays logical and LoginScript attributes and shared functions use separate scopes', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'xtea-m2-session-'));
+  const store = new ProjectStore(directory);
+  store.enableSessionWorkspaceRoots();
+  try {
+    const f = executionFixture('Metadata');
+    Object.assign(f.document.attributes, {
+      DatabaseName: 'jdbc:driver:/private/data?password=never-show',
+      DatabaseUser: 'private-user',
+      DatabasePassword: 'never-show',
+      ImageFileFolder: '<CURRENT>/pictures',
+      SmtpAdminEmail: 'operator@example.test',
+    });
+    f.document.editorSystem!.subDBs.push({
+      id: 'Archive',
+      attributes: { ID: 'Archive', Name: '/private/archive', Password: 'never-show' },
+    });
+    f.document.scripts = [
+      script(
+        'LoginScript',
+        `
+        if (session.status === 'ACT') {
+          if (typeof helper !== 'undefined') throw Error('wrong scope');
+          session.setAttribute('audit', [session.databaseName, session.fileFolder, session.fileName,
+            session.imageFileFolder, session.logFileFolder, session.outputFolder, session.adminEmail,
+            session.subDBListSize, session.getSubDBName(0), session.getSubDBName('Archive')].join('|'));
+          session.setAttribute(' \t__proto__ ', ' \u00a0value\u00a0 ');
+        }
+      `,
+      ),
+      script('ScriptFunctions', 'function helper(id) { return session.getFunctionName(id); }'),
+    ];
+    f.root.scripts[0]!.text = `
+      instance.returnMap.put('Name',helper('${f.child.id}'));
+      instance.returnMap.put('Status',session.getStatus());
+      instance.returnMap.put('Image',session.imageFileFolder);
+      instance.returnMap.put('Identity',session.sessionID);
+    `;
+    f.child.scripts[0]!.text = `
+      try { session.databasePassword; } catch(e) { instance.returnMap.put('BYPASS','bad'); }
+      instance.commit();
+    `;
+    const project = store.create({ name: 'Session metadata' }).id;
+    store.saveApplication(project, 0, f.definition);
+    store.applyApplication(project, 1, f.document.id);
+    const tabA = store.activeApplication(project, 'tab-a').session;
+    const tabB = store.activeApplication(project, 'tab-b').session;
+    expect(tabA.id).not.toBe(tabB.id);
+    expect(tabA.attributes.audit).toBe(
+      [
+        'xtea://database/main',
+        'xtea://project',
+        `xtea://project/definitions/${f.document.id}.xeaf`,
+        'xtea://project/pictures/',
+        'xtea://project/log/',
+        '',
+        'operator@example.test',
+        '1',
+        'xtea://database/sub/Archive',
+        'xtea://database/sub/Archive',
+      ].join('|'),
+    );
+    expect(Object.hasOwn(tabA.attributes, '__proto__')).toBe(true);
+    expect(tabA.attributes['__proto__']).toBe('\u00a0value\u00a0');
+    const run = (fn: string) =>
+      store.startExecution(
+        project,
+        fn,
+        {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters: {},
+        },
+        'tab-a',
+      );
+    expect(await run(f.root.id)).toMatchObject({
+      status: 'completed',
+      result: {
+        Name: f.child.name,
+        Status: 'ACT',
+        Image: 'xtea://project/pictures/',
+        Identity: tabA.id,
+      },
+    });
+    const blocked = await run(f.child.id);
+    expect(blocked.status).toBe('failed');
+    expect(blocked.error).toContain('databasePassword');
+    expect(JSON.stringify(blocked)).not.toContain('never-show');
+    expect(store.endApplicationSession(project, 'tab-a')).toEqual({ ended: true });
+    expect(store.endApplicationSession(project, 'tab-a')).toEqual({ ended: true });
+    expect(store.activeApplication(project, 'tab-a').session.id).not.toBe(tabA.id);
+    expect(store.activeApplication(project, 'tab-b').session.id).toBe(tabB.id);
+
+    const broken = structuredClone(f.definition);
+    broken.documents[0]!.scripts[0]!.text = `session.setAttribute('partial','value'); throw Error('startup refused');`;
+    store.saveApplication(project, 1, broken);
+    expect(store.activeApplication(project, 'tab-b').session.id).toBe(tabB.id);
+    store.applyApplication(project, 2, f.document.id);
+    expect(() => store.activeApplication(project, 'tab-b')).toThrow('startup refused');
+    expect(store.observedApplicationSession(project, 'tab-b')).toBeUndefined();
+    expect(store.endApplicationSession(project, 'tab-b')).toEqual({ ended: true });
+    store.saveApplication(project, 2, f.definition);
+    store.applyApplication(project, 3, f.document.id);
+    const recovered = store.activeApplication(project, 'tab-b').session;
+    expect(recovered.id).not.toBe(tabB.id);
+    expect(recovered.attributes).not.toHaveProperty('partial');
+  } finally {
+    await store.closeExecutions();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

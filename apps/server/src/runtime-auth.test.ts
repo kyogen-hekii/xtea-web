@@ -791,6 +791,69 @@ test('configured CHAR control keys accept fixed-width space padding over HTTP lo
   }
 });
 
+test('owner login policy is revisioned, project-local and fences old cookies before reopening', async () => {
+  const directory = root();
+  const store = new ProjectStore(directory);
+  try {
+    await credentials.setupOwner(directory, 'owner', 'owner secret');
+    const a = (await project(store)).id;
+    const b = (await project(store)).id;
+    const users = new ProjectUsers(directory);
+    await seed(users, a);
+    await seed(users, b);
+    // A pre-M2 credential store reads as open and migrates on the first owner update.
+    const previousStore = new DatabaseSync(join(directory, PROJECT_USERS_FILE));
+    try {
+      previousStore.exec('DROP TABLE project_login; PRAGMA user_version=2');
+    } finally {
+      previousStore.close();
+    }
+    const app = createApp(store, [origin]);
+    const owner = (await loginOwner(app, 'owner', 'owner secret')).cookie;
+    const login = (id: string) =>
+      app.request(
+        origin + '/api/auth/runtime/login',
+        json({
+          project: id,
+          id: profile.id,
+          password: 'private password',
+        }),
+      );
+    const first = await login(a),
+      other = await login(b);
+    expect(first.status).toBe(200);
+    expect(other.status).toBe(200);
+    const cookie = (r: Response) => r.headers.get('set-cookie')!.split(';')[0]!;
+    const firstLabel = (await first.json()).runtimeLifetime as string;
+    const otherLabel = (await other.json()).runtimeLifetime as string;
+    const policy = `${origin}/api/projects/${a}/users/login-policy`;
+    const update = (enabled: boolean, revision: number, who = owner) =>
+      app.request(policy, {
+        ...json({ enabled, revision }, who),
+        method: 'PUT',
+      });
+    const presentation = (projectId: string, who: string, label?: string) =>
+      app.request(`${origin}/api/projects/${projectId}/execute/presentation`, {
+        headers: { origin, cookie: who, ...(label ? { 'x-xtea-runtime-lifetime': label } : {}) },
+      });
+    expect((await presentation(a, cookie(first), firstLabel)).status).toBe(200);
+    expect((await update(false, 0, cookie(first))).status).toBe(403);
+    expect(await (await update(false, 0)).json()).toEqual({ enabled: false, revision: 1 });
+    expect(users.loginPolicy(a)).toEqual({ enabled: false, revision: 1 });
+    expect((await update(true, 0)).status).toBe(409);
+    expect((await login(a)).status).toBe(401);
+    expect((await presentation(a, cookie(first), firstLabel)).status).toBe(401);
+    expect((await presentation(a, owner)).status).toBe(200);
+    expect((await presentation(b, cookie(other), otherLabel)).status).toBe(200);
+    expect(await (await update(true, 1)).json()).toEqual({ enabled: true, revision: 2 });
+    expect((await presentation(a, cookie(first), firstLabel)).status).toBe(401);
+    expect((await login(a)).status).toBe(200);
+  } finally {
+    await store.closeExecutions();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('configured LOGIN_PERMITTED gates only new runtime login, not existing sessions or owner login', async () => {
   const directory = root();
   try {
