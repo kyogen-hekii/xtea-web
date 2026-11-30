@@ -121,6 +121,8 @@ test('authors a diagram from scratch and moves a boundary corner on the canvas',
   await panel.getByLabel('図の名称').fill('Hand-off');
   await panel.getByRole('button', { name: '図の編集を反映' }).click();
   const corner = panel.locator('[data-flow-boundary="resize"]');
+  const size = panel.getByRole('textbox', { name: '境界サイズ (幅,高さ)', exact: true });
+  await expect(size).toHaveValue('700,500');
   await corner.scrollIntoViewIfNeeded();
   const point = (await corner.boundingBox())!;
   const x = point.x + point.width / 2;
@@ -129,15 +131,15 @@ test('authors a diagram from scratch and moves a boundary corner on the canvas',
   await page.mouse.down();
   await page.mouse.move(x - 30, y - 25, { steps: 5 });
   await page.mouse.up();
-  await expect(panel.getByLabel('境界サイズ (幅,高さ)')).not.toHaveValue('700,500');
+  await expect(size).not.toHaveValue('700,500');
   for (const name of ['Inbound', 'Outbound']) {
     await panel.getByRole('button', { name: 'ノードを追加' }).click();
     await panel.getByLabel('ノード名').fill(name);
     await panel.getByRole('button', { name: '図の編集を反映' }).click();
   }
   await panel.getByRole('button', { name: '矢印を追加' }).click();
-  await panel.getByLabel('端点 1', { exact: true }).selectOption('1');
-  await panel.getByLabel('端点 2', { exact: true }).selectOption('2');
+  await panel.getByRole('combobox', { name: '端点 1', exact: true }).selectOption('1');
+  await panel.getByRole('combobox', { name: '端点 2', exact: true }).selectOption('2');
   await panel.getByLabel('矢印名').fill('Handoff files');
   await panel.getByRole('button', { name: '図の編集を反映' }).click();
   await expect(panel.locator('[data-flow-line] line[marker-end]')).toHaveCount(1);

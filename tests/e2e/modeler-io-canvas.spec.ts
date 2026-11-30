@@ -44,7 +44,7 @@ test('new form: field roles, placed text, M16 undo/redo, save and reopen', async
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '定義をやり直す', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await expect(page.getByText('設計を保存しました', { exact: true })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: '設計を保存しました' })).toBeVisible();
   await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await openFunction(page);
@@ -94,7 +94,7 @@ test('imported report: rectangular style, border, order and xead download/reimpo
   await expect(selectField.getByRole('option').nth(1)).toHaveText('0010 Total');
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await expect(page.getByText('設計を保存しました', { exact: true })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: '設計を保存しました' })).toBeVisible();
   const path = `/api/projects/${project(page)}/application`;
   const state = await (await page.request.get(path)).json();
   const download = await page.request.get(

@@ -188,7 +188,7 @@ export function ApplicationStudio({
     window.addEventListener('beforeunload', guard);
     const leave = (event: MouseEvent) => {
       const link = (event.target as Element).closest?.('a[href]');
-      if (!dirty || !link) return;
+      if (!dirty || !link || link.getAttribute('target')?.toLowerCase() === '_blank') return;
       const href = link.getAttribute('href') ?? '';
       if (href.startsWith('#/projects/' + project.id) || !href.startsWith('#/')) return;
       if (!window.confirm('未保存の設計変更があります。保存せずに移動しますか？'))

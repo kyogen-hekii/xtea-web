@@ -23,12 +23,12 @@ test('runtime function Remarks are edited in the shared draft and survive native
       .locator('.function-browser')
       .getByRole('button', { name: /Run.*RUN/ })
       .click();
-  const remarks = page.getByLabel('機能の備考（Remarks）', { exact: true });
+  const remarks = page.getByRole('textbox', { name: '機能の備考（Remarks）', exact: true });
   await open();
   await expect(remarks).toHaveValue('First\nSecond');
   await remarks.fill('Edited\n日本語');
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('設計を保存しました');
+  await expect(page.getByRole('status').filter({ hasText: '設計を保存しました' })).toBeVisible();
   await reloadSettled(page);
   await open();
   await expect(remarks).toHaveValue('Edited\n日本語');
@@ -79,7 +79,7 @@ test('Modeler can author a diagram description on a new native subsystem without
   await panel.getByRole('button', { name: 'サブシステムを追加', exact: true }).click();
   await page.getByLabel('サブシステムID', { exact: true }).fill('1');
   await page.getByLabel('サブシステム名', { exact: true }).fill('Inventory');
-  const description = page.getByLabel('データモデルの説明', { exact: true });
+  const description = page.getByRole('textbox', { name: 'データモデルの説明', exact: true });
   await description.fill('Invalid #EOL# literal');
   await page.getByRole('button', { name: 'サブシステムを確定', exact: true }).click();
   await expect(panel.getByRole('alert')).toContainText('#EOL#');
@@ -87,7 +87,7 @@ test('Modeler can author a diagram description on a new native subsystem without
   await description.fill('Purpose\n図の説明');
   await page.getByRole('button', { name: 'サブシステムを確定', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('設計を保存しました');
+  await expect(page.getByRole('status').filter({ hasText: '設計を保存しました' })).toBeVisible();
   await reloadSettled(page);
   await openPanel();
   await panel.getByRole('button', { name: '1', exact: true }).click();

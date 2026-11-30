@@ -37,6 +37,12 @@ async function asset(page: Page, base: string, revision: number, path: string, c
   ).toBeTruthy();
 }
 
+async function selectPart(page: Page) {
+  const select = page.getByRole('combobox', { name: 'テーブル定義を選ぶ', exact: true });
+  const option = select.getByRole('option', { name: /^Local \(PART\) · / });
+  await select.selectOption({ value: (await option.getAttribute('value'))! });
+}
+
 test('resolves saved function documents and previews/reloads an external table update', async ({
   page,
 }) => {
@@ -62,12 +68,7 @@ test('resolves saved function documents and previews/reloads an external table u
     page.getByRole('link', { name: '資料を取得: <CURRENT>/docs/COUNTCounter.txt' }),
   ).toBeVisible();
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
-  async function selectPart() {
-    const select = page.getByLabel('テーブル定義を選ぶ');
-    const option = select.getByRole('option', { name: /^Local \(PART\)/ });
-    await select.selectOption((await option.getAttribute('value'))!);
-  }
-  await selectPart();
+  await selectPart(page);
   await expect(page.getByText('追加項目: SCAN', { exact: false })).toBeVisible();
   await expect(page.getByText('削除キー: なし / 削除項目: なし', { exact: false })).toBeVisible();
   const apply = page.getByRole('button', { name: '同期結果を下書きに反映' });
@@ -103,7 +104,7 @@ test('resolves saved function documents and previews/reloads an external table u
     ['OWN', 'Local addition'],
     ['SCAN', 'New field'],
   ]);
-  await selectPart();
+  await selectPart(page);
   await expect(page.getByText('参照先ファイル: 変更なし')).toBeVisible();
   await asset(page, base, 4, 'refs/other.xead', remote('Next label'));
   await recheck.click();
@@ -122,7 +123,7 @@ test('previews a replacement primary ID without changing the local key identity'
     withKey(xml.replace('Name="Local"', 'Name="Local" SynchFile="refs/other.xead"'), '1'),
   );
   await asset(page, base, 0, 'refs/other.xead', withKey(remote('Old label'), '1'));
-  await page.getByLabel('テーブル定義を選ぶ').selectOption({ label: 'Local (PART)' });
+  await selectPart(page);
   const apply = page.getByRole('button', { name: '同期結果を下書きに反映' });
   await expect(apply).toBeEnabled();
   await apply.click();
@@ -146,11 +147,13 @@ test('opt-in automatic sync updates only the open draft', async ({ page }) => {
     xml.replace('Name="Local"', 'Name="Local" SynchFile="refs/other.xead"'),
   );
   await asset(page, base, 0, 'refs/other.xead', remote('Automatic label'));
-  const select = page.getByLabel('テーブル定義を選ぶ');
-  await select.selectOption({ label: 'Local (PART)' });
+  await selectPart(page);
   await expect(page.getByText('追加項目: SCAN', { exact: false })).toBeVisible();
+  const skuName = page.getByLabel('SKU の項目名', { exact: true });
+  await expect(skuName).toHaveValue('Old label');
   await page.getByRole('checkbox', { name: /30秒ごとに確認/ }).check();
   await expect(page.getByText('参照先ファイル: 変更なし')).toBeVisible();
+  await expect(skuName).toHaveValue('Automatic label');
   const saved = await (await page.request.get(`${base}/application`)).json();
   expect(saved.definition.documents[0].tables[0].fields[0].name).toBe('Old label');
 });
@@ -176,14 +179,17 @@ test('publishes the saved model and follows role, task and screen links', async 
   // raw-keys: static manual has no app activity tracker; the popup link is the readiness boundary.
   await manual.getByRole('link', { name: 'Technician' }).press('Enter');
   await expect(manual).toHaveURL(/#role-0$/);
-  await expect(manual.getByRole('region', { name: 'Technician' })).toBeFocused();
-  await manual.getByRole('link', { name: 'Stock check' }).click();
+  const role = manual.getByRole('region', { name: 'Technician', exact: true });
+  await expect(role).toBeFocused();
+  await role.getByRole('link', { name: 'Stock check', exact: true }).click();
   await expect(manual).toHaveURL(/#task-0-0$/);
-  await manual.getByRole('link', { name: '手順 1: Count parts' }).click();
+  const task = manual.getByRole('region', { name: 'Stock check', exact: true });
+  await task.getByRole('link', { name: '手順 1: Count parts', exact: true }).click();
   await expect(manual).toHaveURL(/#step-0-0-0$/);
-  await expect(manual.getByRole('heading', { name: '1. Count parts' })).toBeVisible();
-  await expect(manual.getByText('Compare the label')).toBeVisible();
-  await manual.getByRole('link', { name: 'Parts screen' }).click();
+  const step = task.getByRole('article', { name: '1. Count parts', exact: true });
+  await expect(step.getByRole('heading', { name: '1. Count parts' })).toBeVisible();
+  await expect(step.getByText('Compare the label')).toBeVisible();
+  await step.getByRole('link', { name: 'Parts screen', exact: true }).click();
   await expect(manual).toHaveURL(/#screen-0$/);
   await expect(manual.getByRole('img', { name: 'Parts screen' })).toBeVisible();
   const screen = manual.getByRole('region', { name: 'Parts screen' });
@@ -191,7 +197,7 @@ test('publishes the saved model and follows role, task and screen links', async 
   // raw-keys: static manual has no app activity tracker; the focused fragment is ready.
   await screen.locator('summary', { hasText: '画面のテキスト' }).press('Enter');
   await expect(screen.getByText('[ Count ]', { exact: true })).toBeVisible();
-  await manual.getByRole('link', { name: 'Stock check — 1. Count parts' }).click();
+  await screen.getByRole('link', { name: 'Stock check — 1. Count parts', exact: true }).click();
   await expect(manual).toHaveURL(/#step-0-0-0$/);
   const workspace = await (await page.request.get(`${base}/workspace`)).json();
   expect(workspace.files).toContainEqual(

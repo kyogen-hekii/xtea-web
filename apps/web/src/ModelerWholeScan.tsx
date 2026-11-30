@@ -158,7 +158,11 @@ export function ModelerWholeScan({
       end: hit?.end,
       matched: hit?.matched,
     });
-    if (['tables', 'fields', 'keys', 'tableScripts', 'references'].includes(current.collection))
+    if (
+      ['tables', 'fields', 'keys', 'keyComponents', 'tableScripts', 'references'].includes(
+        current.collection,
+      )
+    )
       pendingTable.current = current.ids[0];
     onNavigateOwner(current);
   }

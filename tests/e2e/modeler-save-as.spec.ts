@@ -8,6 +8,7 @@ test('save an unsaved design under a new project name and reopen independently',
   await page.getByRole('button', { name: '新規プロジェクト', exact: true }).click();
   await page.getByLabel('プロジェクト名 必須').fill('Source project');
   await page.getByRole('button', { name: '作成する' }).click();
+  await expect(page.getByRole('heading', { name: 'Source project', exact: true })).toBeVisible();
   const source = page.url();
   await page.getByRole('button', { name: '設計モデルを追加' }).click();
   await page.getByRole('button', { name: 'システム定義', exact: true }).click();
@@ -22,7 +23,10 @@ test('save an unsaved design under a new project name and reopen independently',
   await dialog.getByRole('button', { name: '別名で保存する' }).click();
   const link = page.getByRole('link', { name: 'Copy of the design を開く（新しいタブ）' });
   await expect(link).toBeVisible();
-  const [copy] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+  const copyURL = new URL((await link.getAttribute('href'))!, source).href;
+  expect(copyURL).not.toBe(source);
+  const [copy] = await Promise.all([page.context().waitForEvent('page'), link.click()]);
+  await expect(copy).toHaveURL(copyURL);
   await expect(page).toHaveURL(source);
   await copy.getByRole('button', { name: 'システム定義', exact: true }).click();
   await expect(copy.getByLabel('システムの説明')).toHaveValue('Only in the draft');
