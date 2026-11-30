@@ -149,13 +149,12 @@ test('RV-M11-01: field selector repairs composite import in stages and refuses d
     ).status(),
   ).toBe(422);
   expect(await state(page)).toEqual(initial);
+  const fieldSummary = (name: string) =>
+    page
+      .locator('.table-editor .field-definition > summary')
+      .filter({ has: page.getByText(name, { exact: true }) });
   await page.locator('.table-selector button').filter({ hasText: 'Child' }).click();
-  for (const id of ['Y', 'W']) {
-    const field = page
-      .locator('.table-editor .field-definition')
-      .filter({ has: page.locator('summary strong', { hasText: new RegExp(`^${id}$`) }) });
-    await field.locator('summary').click();
-  }
+  for (const name of ['Y', 'W']) await fieldSummary(name).click();
   await page.getByLabel('Y の共有データタイプ').selectOption('D1');
   await expect(page.getByLabel('Y の共有データタイプ')).toHaveValue('D1');
   await save(page);
@@ -185,10 +184,7 @@ test('RV-M11-01: field selector repairs composite import in stages and refuses d
   ).toBe(422);
   expect(await state(page)).toEqual(partial);
   await page.locator('.table-selector button').filter({ hasText: 'Child' }).click();
-  const w = page
-    .locator('.table-editor .field-definition')
-    .filter({ has: page.locator('summary strong', { hasText: /^W$/ }) });
-  await w.locator('summary').click();
+  await fieldSummary('W').click();
   await page.getByLabel('W の共有データタイプ').selectOption('D2');
   await expect(page.getByLabel('W の共有データタイプ')).toHaveValue('D2');
   await save(page);
