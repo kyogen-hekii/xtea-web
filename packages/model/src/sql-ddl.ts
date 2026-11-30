@@ -2001,6 +2001,7 @@ export type ParsedSqlForeignKey = {
   target: string;
   targetFields?: string[];
   modifiers: boolean;
+  defaultModifiers: boolean;
 };
 export type CreateTableTypeReader = (
   tokens: readonly string[],
@@ -2043,24 +2044,41 @@ export function parseCreateTable(
     const target = id();
     const targetFields = tokens[at] === '(' ? ids() : undefined;
     const modifiersStart = at;
-    if (take('MATCH')) {
-      if (!take('SIMPLE') && !take('FULL') && !take('PARTIAL')) fail('未対応のMATCHです。');
+    let defaultModifiers = true;
+    if (take('MATCH') && !take('SIMPLE')) {
+      if (!take('FULL') && !take('PARTIAL')) fail('未対応のMATCHです。');
+      defaultModifiers = false;
     }
+    const events = new Set<string>();
     while (take('ON')) {
+      const event = upper(tokens[at]) ?? '';
       if (!take('DELETE') && !take('UPDATE')) fail('未対応の参照動作です。');
-      if (take('SET')) {
-        if (!take('NULL') && !take('DEFAULT')) fail('未対応のSETです。');
-      } else if (take('NO')) need('ACTION');
-      else if (!take('CASCADE') && !take('RESTRICT')) fail('未対応の参照動作です。');
+      if (onForeignKey && events.has(event)) fail('参照動作が重複しています: ' + event);
+      events.add(event);
+      if (take('NO')) need('ACTION');
+      else {
+        defaultModifiers = false;
+        if (take('SET')) {
+          if (!take('NULL') && !take('DEFAULT')) fail('未対応のSETです。');
+        } else if (!take('CASCADE') && !take('RESTRICT')) fail('未対応の参照動作です。');
+      }
     }
     if (upper(tokens[at]) === 'NOT' && upper(tokens[at + 1]) === 'DEFERRABLE') {
       at += 2;
-    } else take('DEFERRABLE');
-    if (take('INITIALLY')) {
-      if (!take('DEFERRED') && !take('IMMEDIATE')) fail('未対応の遅延指定です。');
+    } else if (take('DEFERRABLE')) defaultModifiers = false;
+    if (take('INITIALLY') && !take('IMMEDIATE')) {
+      if (!take('DEFERRED')) fail('未対応の遅延指定です。');
+      defaultModifiers = false;
     }
     if (onForeignKey)
-      onForeignKey({ token, fields, target, targetFields, modifiers: at !== modifiersStart });
+      onForeignKey({
+        token,
+        fields,
+        target,
+        targetFields,
+        modifiers: at !== modifiersStart,
+        defaultModifiers,
+      });
     else notices.push('外部キー制約は無視しました（定義に参照は作成しません）。');
   };
   need('CREATE');

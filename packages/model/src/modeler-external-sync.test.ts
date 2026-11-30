@@ -91,6 +91,25 @@ test('refuses ambiguous IDs, incompatible domains and conflicting primary keys w
   expect(document).toEqual(before);
 });
 
+test('replaces and deletes tracked keys and fields but refuses a simultaneous local change', () => {
+  const { document, source } = fixture();
+  source.table.fields.push(newField('SPARE', 'Spare upstream field'));
+  const identity = tableIdentity(document.tables[0]!);
+  const saved = previewExternalTable(document, identity, source).document;
+  const next = structuredClone(source);
+  next.sha256 = '2'.repeat(64);
+  next.table.keys[1]!.fields = ['SPARE'];
+  next.table.fields = next.table.fields.filter(({ id }) => id !== 'TEXT');
+  const updated = previewExternalTable(saved, identity, next);
+  expect(updated).toMatchObject({ deletedFields: ['TEXT'], updatedKeys: ['other'] });
+  expect(updated.document.tables[0]!.keys[2]!.fields).toEqual(['SPARE']);
+  const locallyEdited = structuredClone(saved);
+  locallyEdited.tables[0]!.fields.find(({ id }) => id === 'TEXT')!.name = 'Local note';
+  expect(() => previewExternalTable(locallyEdited, identity, next)).toThrow(/TEXT/);
+  next.table.keys.pop();
+  expect(previewExternalTable(updated.document, identity, next).deletedKeys).toEqual(['other']);
+});
+
 test('function document path templates substitute literal IDs and names without recursive expansion', () => {
   expect(
     functionDocumentReferences('<CURRENT>\\&ID&NAME.xlsx;docs/&NAME.pdf;;', 'F&NAME', '名称&ID'),

@@ -51,6 +51,20 @@ test('project HTML has print settings and uses a scriptless print preview', asyn
   });
   await dialog.getByRole('button', { name: 'HTMLを印刷' }).click();
   await expect(printable.locator('body')).toHaveAttribute('data-printed', 'true');
+  await dialog.getByLabel('1ページに合わせる').check();
+  await expect(dialog.getByLabel('縮尺 (%)')).toBeDisabled();
+  await printable.locator('body').evaluate(() => {
+    const tail = document.createElement('div');
+    tail.style.height = '2000px';
+    document.body.append(tail);
+    window.print = () => {
+      const css = [...document.querySelectorAll('style')].map((s) => s.textContent).join('\n');
+      document.body.dataset.fit = String(/zoom: 0\.\d+/.test(css));
+      window.dispatchEvent(new Event('afterprint'));
+    };
+  });
+  await dialog.getByRole('button', { name: 'HTMLを印刷' }).click();
+  await expect(printable.locator('body')).toHaveAttribute('data-fit', 'true');
 });
 
 test('WebPage and fields CRUD/copy, nested relative content, reload, security and persistence', async ({

@@ -17,7 +17,25 @@ export const modelerSqlType: CreateTableTypeReader = (tokens, start) => {
   let type = first;
   let size = 0;
   let scale = 0;
-  if (
+  if (['TIME', 'TIMESTAMP', 'DATETIME'].includes(first)) {
+    if (take('(')) {
+      size = integer();
+      if (!take(')') || size < 1 || size > 9)
+        fail('明示的な時刻の小数秒精度は1〜9です（0は未指定と区別できません）。');
+    }
+    if (first !== 'DATETIME' && ['WITH', 'WITHOUT'].includes(tokens[at]?.toUpperCase() ?? '')) {
+      const zoned = take('WITH');
+      if (!zoned) take('WITHOUT');
+      if (!take('TIME') || !take('ZONE')) fail('TIME ZONE が必要です。');
+      if (zoned) type = first === 'TIME' ? 'TIMETZ' : 'TIMESTAMPTZ';
+    }
+  } else if (first === 'LONG') {
+    if (take('VARCHAR')) {
+      type = 'LONG VARCHAR';
+      size = 1_000_000;
+    } else if (take('VARBINARY')) type = 'LONG VARBINARY';
+    else fail('LONG VARCHAR または LONG VARBINARY が必要です。');
+  } else if (
     [
       'CHARACTER',
       'NATIONAL',
@@ -92,7 +110,9 @@ export const modelerSqlType: CreateTableTypeReader = (tokens, start) => {
       'TINYTEXT',
       'MEDIUMTEXT',
       'LONGTEXT',
-      'DATETIME',
+      'NCLOB',
+      'IMAGE',
+      'NTEXT',
     ].includes(first)
   ) {
     if (first === 'BOOL') type = 'BOOLEAN';

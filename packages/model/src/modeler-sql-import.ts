@@ -57,10 +57,15 @@ function expression(field: ModelField) {
       return `${field.type}(${field.size},${field.scale})`;
     case 'FLOAT':
       return field.size ? `FLOAT(${field.size})` : 'FLOAT';
+    case 'TIME':
+    case 'TIMESTAMP':
+    case 'DATETIME':
     case 'TIMETZ':
-      return 'TIME WITH TIME ZONE';
-    case 'TIMESTAMPTZ':
-      return 'TIMESTAMP WITH TIME ZONE';
+    case 'TIMESTAMPTZ': {
+      const zoned = field.type.endsWith('TZ');
+      const base = zoned ? field.type.slice(0, -2) : field.type;
+      return base + (field.size ? `(${field.size})` : '') + (zoned ? ' WITH TIME ZONE' : '');
+    }
     default:
       return field.type;
   }
@@ -192,7 +197,8 @@ export function previewModelerSqlImport(
       a.every((value, index) => value.toLowerCase() === b[index]!.toLowerCase());
     for (const { table, key, line } of foreign) {
       try {
-        if (key.modifiers) throw new Error('参照動作・MATCH・遅延指定付きの外部キーは未対応です。');
+        if (!key.defaultModifiers)
+          throw new Error('既定値以外の参照動作・MATCH・遅延指定付きの外部キーは未対応です。');
         const matches = related.tables.filter((item) =>
           [item.id, item.code, item.attributes.Alias].some(
             (id) => id?.toLowerCase() === key.target.toLowerCase(),

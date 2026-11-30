@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import {
   canvasStyles,
+  editERInstanceDecoration,
   editDiagramPlacement,
   editTableIOFieldStructure,
   moveCanvasStyle,
@@ -79,6 +80,20 @@ test('a placement added in the Web editor passes the native download reader chec
   const result = load(exportLegacyDocumentXml(next));
   expect(result.diagrams[0]!.nodes[0]).toMatchObject({ table: '3', x: 48, y: 48 });
   expect(result.tables[0]!.keys[0]!.fields).toEqual(['5']);
+});
+
+test('edits and disables a native ER instance annotation without removing slide rows', () => {
+  const doc = load(
+    '<System Name="ER"><Subsystem ID="S"><SubsystemTable TableID="T" ShowInstance="true" Instance="old"><Instance SortKey="1" Text="slide"/></SubsystemTable></Subsystem><Table ID="T"/></System>',
+  );
+  const updated = editERInstanceDecoration(doc, 'S', 'T', false, 'first\nsecond');
+  const reopened = load(exportNativeDefinitionsXml(updated));
+  expect(reopened.diagrams[0]?.nodes[0]).toMatchObject({
+    instance: 'first#EOL#second',
+    attributes: { ShowInstance: 'false' },
+    samples: [{ text: 'slide' }],
+  });
+  expect(doc.diagrams[0]?.nodes[0]?.instance).toBe('old');
 });
 
 test('moving a native style layer changes precedence without losing its metadata', () => {

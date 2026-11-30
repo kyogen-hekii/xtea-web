@@ -173,5 +173,55 @@ test('rebinds an imported role, procedure, flow, canvas and diagram layout witho
   expect(drawing.diagnostics.size).toBe(0);
   expect(drawing.lines[0]?.attributes).toMatchObject({ NodeID1: '1', NodeID2: '2' });
   expect(drawing.nodes[0]?.attributes.RoleID).toBe('80');
-  expect(previewModelerMerge(merged, source, opts).log.at(-1)?.message).toContain('置き換えません');
+  const appended = previewModelerMerge(merged, source, opts);
+  expect(appended.log.some((row) => row.level === 'warning' && row.message.includes('追記'))).toBe(
+    true,
+  );
+  const combined = businessFlow(appended.document!, drawing.area!.id);
+  expect(combined.nodes).toHaveLength(4);
+  expect(combined.lines.map((line) => [line.attributes.NodeID1, line.attributes.NodeID2])).toEqual([
+    ['1', '2'],
+    ['3', '4'],
+  ]);
+});
+
+test('rebinds a forward table reference by visible table and field IDs and refuses missing dependencies', () => {
+  const source = newDocument('design', 'donor', 'Donor');
+  const target = {
+    ...newTable('B', 'Parent'),
+    code: 'PARENT',
+    fields: [{ ...newField('p', 'ID'), attributes: { Alias: 'ID' } }],
+  };
+  const owner = {
+    ...newTable('A', 'Child'),
+    code: 'CHILD',
+    fields: [{ ...newField('c', 'Parent ID'), attributes: { Alias: 'PID' } }],
+  };
+  owner.references.push({
+    id: 'foreign-node',
+    target: 'B',
+    alias: 'parent',
+    fields: ['c'],
+    targetFields: ['p'],
+    displayFields: ['p'],
+    enforce: false,
+    attributes: { Order: '0010' },
+  });
+  source.tables = [owner, target];
+  const local = newDocument('design', 'local', 'Local');
+  const onlyOwner = [{ kind: 'table' as const, index: 0 }];
+  expect(previewModelerMerge(local, source, onlyOwner).document).toBeUndefined();
+  const both = previewModelerMerge(local, source, [
+    ...onlyOwner,
+    { kind: 'table', index: 1 },
+  ]).document!;
+  const [child, parent] = both.tables;
+  expect(child?.references[0]).toMatchObject({
+    target: parent?.id,
+    fields: [child?.fields[0]?.id],
+    targetFields: [parent?.fields[0]?.id],
+    displayFields: [parent?.fields[0]?.id],
+  });
+  expect(child?.references[0]?.id).not.toBe('foreign-node');
+  expect(local.tables).toEqual([]);
 });

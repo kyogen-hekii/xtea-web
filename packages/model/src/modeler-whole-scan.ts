@@ -5,6 +5,7 @@ import { decodeLegacyEol, encodeLegacyEol, systemContentOf } from './system-cont
 import { replaceScannedCanvasText } from './modeler-io-canvas';
 import { modelerExtensionText } from './modeler-extension-text';
 import { saveSubsystem } from './modeler-subsystems';
+import { editERSample, erSampleBoxes, sampleFrame } from './modeler-er-samples';
 import {
   nativeDefinitionsOf,
   nativeDefinitionScanAttributes,
@@ -64,6 +65,11 @@ export const nativeScanAttributes: Record<string, readonly string[]> = {
 export const modelerScanScopes = [
   ...Object.keys(nativeScanAttributes),
   'NativeExtension',
+  'TableKey',
+  'TableKeyField',
+  'Reference',
+  'ERSample',
+  'Menu',
   'WebScript',
   'WebDetail',
   'WebGroup',
@@ -89,6 +95,27 @@ const nativeSubsystem = (document: ModelDocument, group: ModelDocument['groups']
   (!!group.attributes ||
     !!group.sourceNodeId ||
     document.diagrams.some((diagram) => diagram.id === group.id));
+type Box = ModelDocument['diagrams'][number]['nodes'][number];
+const addressedSamples = (node: Box) =>
+  unique(
+    (node.samples ?? []).flatMap((row, index) => {
+      const frame = sampleFrame(row.sortKey);
+      const id = row.sourceId
+        ? `source:${row.sourceId}`
+        : frame === undefined
+          ? ''
+          : `frame:${frame}`;
+      return id ? [{ id, row, index }] : [];
+    }),
+  );
+const proseAttrs = (attributes?: Record<string, string>) =>
+  Object.fromEntries(
+    Object.keys(attributes ?? {})
+      .filter((name) =>
+        /^(?:(?:[A-Za-z]+)?(?:Description|Descriptions|Remarks|Label|Summary)|Text)$/.test(name),
+      )
+      .map((name) => [name, `@${name}`]),
+  );
 const key = (address: ScanAddress) => JSON.stringify(address);
 function unique<T extends { id: string }>(values: readonly T[]): T[] {
   const counts = new Map<string, number>();
@@ -243,6 +270,36 @@ export function scanEntries(document: ModelDocument): ScanEntry[] {
         { name: 'name', description: 'description', alias: '@Alias', default: '@Default' },
         'TableField',
       );
+    for (const { id, item } of addressedKeys(table.keys)) {
+      add(
+        'keys',
+        [table.id, id],
+        `TableKey ${table.id}/${id}`,
+        item,
+        { sortKey: 'sortKey', ...proseAttrs(item.attributes) },
+        'TableKey',
+      );
+      for (const component of unique(
+        (item.components ?? []).map((part) => ({ ...part, id: part.field })),
+      ))
+        add(
+          'keyComponents',
+          [table.id, id, component.id],
+          `TableKeyField ${table.id}/${id}/${component.id}`,
+          component,
+          proseAttrs(component.attributes),
+          'TableKeyField',
+        );
+    }
+    for (const reference of unique(table.references))
+      add(
+        'references',
+        [table.id, reference.id],
+        `Refer ${table.id}/${reference.alias}`,
+        reference,
+        proseAttrs(reference.attributes),
+        'Reference',
+      );
     for (const script of unique(table.scripts))
       add(
         'tableScripts',
@@ -334,7 +391,13 @@ export function scanEntries(document: ModelDocument): ScanEntry[] {
         },
         'Subsystem',
       );
-    for (const { id, item: node } of addressedInstances(diagram.nodes))
+    let boxes = diagram.nodes;
+    try {
+      boxes = erSampleBoxes(document, diagram);
+    } catch {
+      /* No recoverable source addresses. */
+    }
+    for (const { id, item: node } of addressedInstances(boxes)) {
       add(
         'diagramNodes',
         [diagram.id, id],
@@ -343,7 +406,26 @@ export function scanEntries(document: ModelDocument): ScanEntry[] {
         { instance: 'instance' },
         'SubsystemTable',
       );
+      for (const { id: sampleId, row } of addressedSamples(node))
+        add(
+          'erSamples',
+          [diagram.id, id, sampleId],
+          `ER ${diagram.id}/${node.table} — ${row.sortKey ?? sampleId}`,
+          { text: decodeLegacyEol(row.text ?? '') },
+          { text: 'text' },
+          'ERSample',
+        );
+    }
   }
+  for (const menu of unique(document.menus))
+    add(
+      'menus',
+      [menu.id],
+      `Menu ${menu.id}`,
+      menu,
+      { name: 'name', ...proseAttrs(menu.attributes) },
+      'Menu',
+    );
   for (const group of unique(document.groups)) {
     const native = nativeSubsystem(document, group);
     const diagram = document.diagrams.find((item) => item.id === group.id);
@@ -504,6 +586,12 @@ function nodeFor(document: ModelDocument, address: ScanAddress): Node | undefine
       return one(document.groups, a) as Node | undefined;
     case 'keys':
       return table && (one(addressedKeys(table.keys), b)?.item as Node | undefined);
+    case 'keyComponents': {
+      const parts = (table && one(addressedKeys(table.keys), b)?.item.components) ?? [];
+      return parts.filter((part) => part.field === c).length === 1
+        ? (parts.find((part) => part.field === c) as Node)
+        : undefined;
+    }
     case 'references':
       return table && (one(table.references, b) as Node | undefined);
     case 'menus':
@@ -575,7 +663,34 @@ function editText(
       return null;
     }
   }
-  const next = structuredClone(document);
+  if (address.collection === 'erSamples') {
+    try {
+      const [diagramId, boxId, id] = address.ids;
+      const diagram = document.diagrams.find((item) => item.id === diagramId)!;
+      const box = addressedInstances(erSampleBoxes(document, diagram)).find(
+        (item) => item.id === boxId,
+      )!.item;
+      const sample = addressedSamples(box).find((item) => item.id === id)!;
+      if (sample.row.sortKey === undefined) return null;
+      return editERSample(document, diagram.id, box.table, sample.index, {
+        sortKey: sample.row.sortKey,
+        text: value,
+      });
+    } catch {
+      return null;
+    }
+  }
+  let next = structuredClone(document);
+  if (address.collection === 'diagramNodes') {
+    next = {
+      ...next,
+      diagrams: next.diagrams.map((diagram) =>
+        diagram.id === address.ids[0]
+          ? { ...diagram, nodes: erSampleBoxes(next, diagram) }
+          : diagram,
+      ),
+    };
+  }
   if (address.collection === 'nativeDefinitions')
     next.nativeDefinitions = nativeDefinitionsOf(next);
   let node = nodeFor(next, address);

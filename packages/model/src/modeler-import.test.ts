@@ -215,6 +215,22 @@ test('M36 imports Modeler dialect types without extending E18; nonrepresentable 
   expect(() => parseCreateTable('CREATE TABLE T (col VARCHAR2(8))')).toThrow('未対応の型');
 });
 
+test('M36 keeps explicit temporal precision and accepts only default-equivalent FK modifiers', () => {
+  const result = sql(design(), {
+    group: 'G',
+    domains: true,
+    hideFields: '',
+    text: `CREATE TABLE Parent (id INTEGER PRIMARY KEY, body NCLOB, stamp TIMESTAMP(6) WITH TIME ZONE);
+      CREATE TABLE Child (parent INTEGER REFERENCES Parent MATCH SIMPLE ON DELETE NO ACTION NOT DEFERRABLE INITIALLY IMMEDIATE);`,
+  });
+  expect(result.log.filter(({ level }) => level === 'error')).toEqual([]);
+  expect(result.document?.domains?.entries.map(({ sqlExpression }) => sqlExpression)).toContain(
+    'TIMESTAMP(6) WITH TIME ZONE',
+  );
+  expect(result.document?.relationships).toHaveLength(1);
+  expect(() => parseCreateTable('CREATE TABLE T (stamp TIMESTAMP(6))')).toThrow();
+});
+
 test('M36 diagnoses physical lines and refuses all additions on unknown SQL, modifiers or malformed lexemes', () => {
   const doc = design();
   const input = { group: 'G', domains: true, hideFields: '' };

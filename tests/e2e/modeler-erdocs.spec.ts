@@ -34,6 +34,9 @@ test('ER examples edit, save and replay synchronized snapshots; stop cancels pla
   await openDesign(page);
   await selectParent(page);
   await page.getByText('ER例データを編集', { exact: true }).click();
+  await page.getByText('ERインスタンス注記', { exact: true }).click();
+  await page.getByLabel('インスタンス注記', { exact: true }).fill('Saved diagram note');
+  await page.getByLabel('注記を表示', { exact: true }).check();
   await page.getByLabel('ERスライド番号').fill('2');
   await page.getByLabel('ER例データ', { exact: true }).fill('p:2\nsecond row');
   await page.getByRole('button', { name: 'ER例データを適用' }).click();

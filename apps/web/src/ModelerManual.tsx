@@ -47,9 +47,14 @@ export function ModelerManual({
         業務マニュアルを公開
       </button>{' '}
       {result && (
-        <a href={result.href} target="_blank" rel="noopener noreferrer" title={result.path}>
-          公開したマニュアルを開く
-        </a>
+        <>
+          <a href={result.href} target="_blank" rel="noopener noreferrer" title={result.path}>
+            公開したマニュアルを開く
+          </a>{' '}
+          <a href={`${result.href}?download=1`} title="外部の静的サイトにも配置できます">
+            マニュアルHTMLを保存
+          </a>
+        </>
       )}
       {error && <small role="alert">{error}</small>}
     </span>

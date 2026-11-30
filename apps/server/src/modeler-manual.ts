@@ -8,6 +8,8 @@ import {
   ioColors,
   isIOColor,
   isNativeXmlText,
+  ioDescription,
+  ioImageKeys,
   maxCanvasStyles,
   maxCanvasText,
   parseIOStyle,
@@ -18,9 +20,10 @@ import {
   procedureIOName,
   protocolOf,
   type ModelDocument,
+  type ModelFunction,
   type ProcedureIO,
 } from '@xtea/model';
-import { StorageError, type ProjectStore } from '@xtea/storage';
+import { modelerIOImage, StorageError, type ProjectStore } from '@xtea/storage';
 import { readProjectResource } from './project-resource';
 
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -33,6 +36,7 @@ const paragraph = (value?: string) => (value ? `<p>${escape(decodeLegacyEol(valu
 const pathFor = (digest: string) => `manuals/${digest}/index.html`;
 const raster = new Set(['image/png', 'image/gif', 'image/jpeg', 'image/webp']);
 const pageStart = '<!doctype html><html lang="ja"><meta charset="utf-8">';
+const offlinePolicy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">`;
 
 /** Modeler canvases use styled fixed-column text, not captured browser controls.
  * Use the same palette, geometry and UTF-16 ranges as the form/report editor. */
@@ -123,7 +127,17 @@ function renderCanvas(document: ModelDocument, entry: IOCanvas) {
   return 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64');
 }
 
-function screen(store: ProjectStore, project: string, document: ModelDocument, entry: ProcedureIO) {
+function screen(
+  store: ProjectStore,
+  project: string,
+  document: ModelDocument,
+  fn: ModelFunction,
+  entry: ProcedureIO,
+  assets: () => ReturnType<ProjectStore['modelerOutputAssets']>,
+) {
+  const keys = ioImageKeys(fn, entry);
+  const capture = keys && modelerIOImage(keys, '', assets());
+  if (capture) return `data:${capture.asset.mime};base64,${capture.asset.base64}`;
   if (entry.kind === 'IOWebPage' && entry.attributes.FileName) {
     try {
       const asset = readProjectResource(store, project, entry.attributes.FileName);
@@ -181,9 +195,9 @@ export function buildManual(store: ProjectStore, project: string, document: Mode
   }
   const screens = new Map<
     string,
-    { id: string; entry: ProcedureIO; callers: Map<string, string> }
+    { id: string; entry: ProcedureIO; fn: ModelFunction; callers: Map<string, string> }
   >();
-  add(`${pageStart}<meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(document.name)} — 業務マニュアル</title><style>
+  add(`${pageStart}${offlinePolicy}<meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(document.name)} — 業務マニュアル</title><style>
     body{font:1rem/1.6 system-ui;margin:1.5rem auto;padding:0 1rem;max-width:76rem;color:#172638;background:#f5f7fa}
     main{background:white;border:1px solid #aab9cc;border-radius:.4rem;padding:clamp(.6rem,3vw,2rem)}
     p{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%;height:auto;border:1px solid #99a9bd}
@@ -233,7 +247,12 @@ export function buildManual(store: ProjectStore, project: string, document: Mode
           if (target.io.status !== 'found') continue;
           const io = target.io.entry;
           if (!screens.has(io.id))
-            screens.set(io.id, { id: `screen-${screens.size}`, entry: io, callers: new Map() });
+            screens.set(io.id, {
+              id: `screen-${screens.size}`,
+              entry: io,
+              fn: document.functions[target.function.index]!,
+              callers: new Map(),
+            });
           const view = screens.get(io.id)!;
           view.callers.set(
             `step-${i}-${j}-${k}`,
@@ -250,14 +269,22 @@ export function buildManual(store: ProjectStore, project: string, document: Mode
     add('</section>');
   }
   if (screens.size) add('<h2>手順で使う画面・入出力</h2>');
-  for (const { id, entry, callers } of screens.values()) {
+  let assets: ReturnType<ProjectStore['modelerOutputAssets']> | undefined;
+  for (const { id, entry, fn, callers } of screens.values()) {
     const name = escape(procedureIOName(entry));
-    const image = screen(store, project, document, entry);
+    const image = screen(
+      store,
+      project,
+      document,
+      fn,
+      entry,
+      () => (assets ??= store.modelerOutputAssets(project)),
+    );
     const caption = image.startsWith('data:image/svg+xml;')
       ? '設計キャンバスから生成（実行画面のキャプチャではありません）。'
       : 'プロジェクト資料に保存された画像。';
     add(
-      `<section id="${id}"><h3>${name}</h3>${paragraph(entry.attributes.Descriptions)}${image.startsWith('data:') ? `<figure><img alt="${name}" src="${image}"><figcaption>${caption}</figcaption></figure>` : paragraph(image)}<h4>使用する手順に戻る</h4><ul>${[...callers].map(([step, label]) => `<li><a href="#${step}">${escape(label)}</a></li>`).join('')}</ul><p><a href="#top">職種一覧へ</a></p></section>`,
+      `<section id="${id}"><h3>${name}</h3>${paragraph(ioDescription(entry.attributes.Descriptions ?? '').description)}${image.startsWith('data:') ? `<figure><img alt="${name}" src="${image}"><figcaption>${caption}</figcaption></figure>` : paragraph(image)}<h4>使用する手順に戻る</h4><ul>${[...callers].map(([step, label]) => `<li><a href="#${step}">${escape(label)}</a></li>`).join('')}</ul><p><a href="#top">職種一覧へ</a></p></section>`,
     );
   }
   add('</main></html>');

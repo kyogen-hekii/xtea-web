@@ -60,7 +60,7 @@ test('M36 shows the unknown source line before applying valid design-only DDL', 
   await dialog.getByRole('button', { name: '取り込みプレビュー' }).click();
   await expect(dialog.getByRole('region', { name: '取り込み結果' })).toContainText('2 行: エラー');
   await text.fill(
-    'CREATE TABLE Report (id INT(11) PRIMARY KEY, Label VARCHAR2(40), RecordCreateDTTM TIMESTAMP);',
+    'CREATE TABLE Report (id INT(11) PRIMARY KEY, Label VARCHAR2(40), RecordCreateDTTM TIMESTAMP(6));',
   );
   await dialog.getByRole('button', { name: '取り込みプレビュー' }).click();
   await dialog.getByRole('button', { name: '設計に反映' }).click();
@@ -87,6 +87,9 @@ test('M37 cancel leaves the draft unchanged; applying a selection retains destin
     await dialog.getByRole('checkbox', { name: /OPS — Ops crew/ }).check();
     await dialog.getByRole('checkbox', { name: /RUN — Run orders/ }).check();
     await dialog.getByRole('button', { name: '取り込みプレビュー' }).click();
+    const log = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: '取り込みログを保存' }).click();
+    expect((await log).suggestedFilename()).toBe('modeler-import.log');
     await expect(dialog.getByRole('region', { name: '取り込み結果' })).toContainText(
       '更新 テーブル: CATALOG → 9',
     );

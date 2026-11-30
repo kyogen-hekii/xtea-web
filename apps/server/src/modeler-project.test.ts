@@ -160,6 +160,9 @@ test('publishes a revision-checked, standalone manual with screen images and esc
   expect((await app.rawRequest(published.href)).status).toBe(401);
   const browser = await app.request(published.href);
   expect(browser.headers.get('content-security-policy')).toContain("sandbox; default-src 'none'");
+  expect(
+    (await app.request(`${published.href}?download=1`)).headers.get('content-disposition'),
+  ).toBe('attachment; filename="index.html"');
   const html = await browser.text();
   for (const value of [
     'href="#role-0"',
@@ -201,6 +204,35 @@ test('publishes a revision-checked, standalone manual with screen images and esc
   );
   expect((await app.request(published.href)).status).toBe(409);
   expect((await app.request(`${base}/modeler/manual`, post(state.revision))).status).toBe(409);
+});
+
+test('prefers a project screenshot for a panel using its native form identity', async () => {
+  const { app, base, store, project, upload } = fixture(
+    manualXml
+      .replace('ID="F" Name="Inventory"', 'ID="F" SortKey="MAIN" Name="Inventory"')
+      .replace('ID="P" Name="Scan panel"', 'ID="P" FormID="SCREEN" Name="Scan panel"'),
+  );
+  upload(
+    'MAIN_SCREEN.png',
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jJdUAAAAASUVORK5CYII=',
+    'image/png',
+    'image',
+  );
+  const first = store.application(project.id);
+  const { revision, definition } = store.saveApplication(
+    project.id,
+    first.revision,
+    first.definition,
+  );
+  const response = await app.request(`${base}/modeler/manual`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ documentId: definition.documents[0]!.id, revision }),
+  });
+  expect(response.status).toBe(200);
+  const html = await (await app.request((await response.json()).href)).text();
+  expect(html).toContain('data:image/png;base64,');
+  expect(html).not.toContain('data:image/svg+xml;base64,');
 });
 
 test.each([

@@ -280,10 +280,13 @@ export function ModelerTableSync({
             追加項目: {preview.addedFields.join('、') || 'なし'} / 更新項目:{' '}
             {preview.updatedFields.join('、') || 'なし'} / 保持するローカル項目:{' '}
             {preview.retainedFields.join('、') || 'なし'} / 追加キー:{' '}
-            {preview.addedKeys.join('、') || 'なし'}
+            {preview.addedKeys.join('、') || 'なし'} / 更新キー:{' '}
+            {preview.updatedKeys.join('、') || 'なし'} / 削除キー:{' '}
+            {preview.deletedKeys.join('、') || 'なし'} / 削除項目:{' '}
+            {preview.deletedFields.join('、') || 'なし'}
           </p>
           <p>
-            同期対象は項目定義・未競合のキーです。同期先の名前、所属、関連・参照・スクリプトは保持し、同期元からは取り込みません。自動確認では下書きを変更しません。
+            前回同期した項目・キーのうち、使用中または編集済みのものは削除できません。同期先の名前、所属、関連・参照・スクリプトは保持します。自動確認では下書きを変更しません。
           </p>
           <button
             type="button"
@@ -292,9 +295,13 @@ export function ModelerTableSync({
               busy ||
               confirming ||
               (!preview.changedSource &&
+                !preview.needsBaseline &&
                 !preview.addedFields.length &&
                 !preview.updatedFields.length &&
-                !preview.addedKeys.length)
+                !preview.deletedFields.length &&
+                !preview.addedKeys.length &&
+                !preview.updatedKeys.length &&
+                !preview.deletedKeys.length)
             }
             onClick={() => void confirm()}
           >

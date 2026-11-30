@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   decodeLegacyEol,
+  editERInstanceDecoration,
   editERSample,
   erSampleBoxes,
   sampleRows,
@@ -237,6 +238,56 @@ export function ERSampleEditor({
       <p className="muted">
         図のテーブルごとの例データです。同じスライド番号で複数テーブルを表示できます。
       </p>
+      <details>
+        <summary>ERインスタンス注記</summary>
+        <label>
+          <input
+            type="checkbox"
+            disabled={busy}
+            checked={box.attributes.ShowInstance === 'true'}
+            onChange={(event) => {
+              try {
+                onChange(
+                  editERInstanceDecoration(
+                    document,
+                    diagram.id,
+                    table,
+                    event.target.checked,
+                    decodeLegacyEol(box.instance),
+                  ),
+                );
+                setError('');
+              } catch (cause) {
+                setError(cause instanceof Error ? cause.message : String(cause));
+              }
+            }}
+          />{' '}
+          注記を表示
+        </label>
+        <label>
+          インスタンス注記
+          <textarea
+            disabled={busy}
+            value={decodeLegacyEol(box.instance)}
+            onChange={(event) => {
+              try {
+                onChange(
+                  editERInstanceDecoration(
+                    document,
+                    diagram.id,
+                    table,
+                    box.attributes.ShowInstance === 'true',
+                    event.target.value,
+                  ),
+                );
+                setError('');
+              } catch (cause) {
+                setError(cause instanceof Error ? cause.message : String(cause));
+              }
+            }}
+          />
+        </label>
+      </details>
       <label>
         ER例データのスライド
         <select

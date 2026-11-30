@@ -150,6 +150,52 @@ export function erSlideLayout(document: ModelDocument, diagram: Diagram, frame: 
   return results;
 }
 
+export function editERInstanceDecoration(
+  document: ModelDocument,
+  diagramId: string,
+  tableId: string,
+  visible: boolean,
+  input: string,
+): ModelDocument {
+  const diagrams = document.diagrams.filter((item) => item.id === diagramId);
+  const diagram = diagrams[0];
+  if (
+    document.kind !== 'design' ||
+    diagrams.length !== 1 ||
+    !diagram ||
+    diagram.nodes.filter((item) => item.table === tableId).length !== 1 ||
+    document.tables.filter((item) => item.id === tableId).length !== 1
+  )
+    throw new Error('図またはテーブルの参照が不明・重複しています。');
+  const text = input.replace(/\r\n?/g, '\n');
+  if (text.length > 20000 || !isNativeXmlText(text) || text.includes('#EOL#'))
+    throw new Error('インスタンスの文字数・文字種を確認してください（#EOL# は予約語）。');
+  const instance = encodeLegacyEol(text);
+  return {
+    ...document,
+    diagrams: document.diagrams.map((item) =>
+      item !== diagram
+        ? item
+        : {
+            ...diagram,
+            nodes: diagram.nodes.map((node) =>
+              node.table !== tableId
+                ? node
+                : {
+                    ...node,
+                    instance,
+                    attributes: {
+                      ...node.attributes,
+                      Instance: instance,
+                      ShowInstance: String(visible),
+                    },
+                  },
+            ),
+          },
+    ),
+  };
+}
+
 export function editERSample(
   document: ModelDocument,
   diagramId: string,
@@ -169,7 +215,7 @@ export function editERSample(
     throw new Error('図またはテーブルの参照が不明・重複しています。');
   const boxes = erSampleBoxes(document, diagram);
   const box = boxes.find((item) => item.table === tableId)!;
-  const rows = sampleRows(box);
+  const rows = index === undefined ? (box.samples ?? []) : sampleRows(box);
   if (index !== undefined && !rows[index]) throw new Error('スライドが見つかりません。');
   if (index === undefined && !change) throw new Error('スライドを選択してください。');
   const next = [...rows];
@@ -188,7 +234,11 @@ export function editERSample(
     else next[index] = row;
   } else if (index !== undefined) next.splice(index, 1);
   // Migrate the active legacy singleton when edited; it must not reappear after deleting the last slide.
-  const legacy = box.attributes.ShowInstance === 'true' && box.instance;
+  const legacy =
+    index !== undefined &&
+    !box.samples?.length &&
+    box.attributes.ShowInstance === 'true' &&
+    box.instance;
   const updated = {
     ...box,
     samples: next,

@@ -5,7 +5,7 @@ import { erPrintScene, mockupScene } from './ModelerPrintScenes';
 import { flowForPrint } from './ModelerDiagramOutput';
 import { flowCanvasBounds } from './ModelerFlowCanvas';
 import { FlowPrint } from './ModelerFlowPresentation';
-import { htmlPrintSheet, printableProjectHtml } from './ModelerHtmlPrint';
+import { htmlPrintFit, htmlPrintSheet, printableProjectHtml } from './ModelerHtmlPrint';
 import { printBounds, printTiles } from './modeler-print-layout';
 
 test('fixed-scale pages cover a negative-origin scene horizontally and vertically without a gap', () => {
@@ -84,7 +84,14 @@ test('ER uses shared native terminal glyphs and routes a left to top relationshi
       attributes: {},
       nodes: [
         { table: 'A', x: 0, y: 0, visible: true, attributes: {}, instance: '' },
-        { table: 'B', x: -230, y: 210, visible: true, attributes: {}, instance: '' },
+        {
+          table: 'B',
+          x: -2300,
+          y: 2500,
+          visible: true,
+          attributes: { ShowInstance: 'true' },
+          instance: 'first#EOL#last',
+        },
       ],
       relations: [
         { relationship: 'r', sourceIndex: 20, targetIndex: 31, visible: true, attributes: {} },
@@ -97,7 +104,19 @@ test('ER uses shared native terminal glyphs and routes a left to top relationshi
   expect(markup).toContain('rotate(180)');
   expect(markup).toContain('rotate(-90)');
   expect(markup).toMatch(/d="M[^"]*Q/);
-  expect(scene.bounds.x).toBeLessThan(-230);
+  expect(markup).toContain('ERインスタンス注記');
+  expect(markup).toContain('last');
+  const pages = printTiles(scene.bounds, 'A4', false, 100).tiles;
+  expect(pages.length).toBeGreaterThan(4);
+  expect(
+    pages.some(
+      (tile) =>
+        tile.x <= -2300 &&
+        tile.x + tile.width >= -2300 &&
+        tile.y <= 2570 &&
+        tile.y + tile.height >= 2570,
+    ),
+  ).toBe(true);
 });
 
 test('HTML print takes a complete current project preview and validates page settings', () => {
@@ -114,6 +133,8 @@ test('HTML print takes a complete current project preview and validates page set
   expect(htmlPrintSheet('A3', true, 125)).toContain('size: 420mm 297mm');
   expect(htmlPrintSheet('A4', false, 125)).toContain('zoom: 1.25');
   expect(() => htmlPrintSheet('A4', false, 0)).toThrow('10～300');
+  expect(htmlPrintFit('A4', false, 1200, 2500)).toBe(41);
+  expect(() => htmlPrintFit('A4', false, 1200, 25_000)).toThrow('10%');
 });
 
 test('a styled mockup prints every row even if its nominal box is smaller', () => {

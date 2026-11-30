@@ -295,7 +295,7 @@ export function ModelerImport({
             </p>
             {!source.options.length && <p role="status">選択可能な設計要素がありません。</p>}
             <p>
-              サブシステム・データタイプ・テーブル・設計機能・関連を選べます。未選択の参照先は自動取り込みしません。職種・担当業務・業務フローのマージは未対応です。
+              サブシステム・データタイプ・テーブル・設計機能・関連・職種・業務・業務フローなどを選べます。未選択の参照先は自動取り込みしません。既存の業務フローには図形を追記します。
             </p>
             {source.warnings.length > 0 && (
               <details>
@@ -343,6 +343,27 @@ export function ModelerImport({
               </li>
             ))}
           </ul>
+          <button
+            className="button secondary"
+            onClick={() => {
+              const body = view.result.log
+                .map(
+                  ({ level, line, message }) =>
+                    `${level}${line ? ` (line ${line})` : ''}: ${message}`,
+                )
+                .join('\n');
+              const url = URL.createObjectURL(
+                new Blob([body], { type: 'text/plain;charset=utf-8' }),
+              );
+              const link = window.document.createElement('a');
+              link.href = url;
+              link.download = 'modeler-import.log';
+              link.click();
+              setTimeout(() => URL.revokeObjectURL(url), 0);
+            }}
+          >
+            取り込みログを保存
+          </button>
           {!view.result.document && (
             <p role="alert">エラーがあるため反映できません。設計は変更されていません。</p>
           )}

@@ -42,8 +42,8 @@ function required<T>(value: T | undefined, label: string) {
   return value;
 }
 
-/** Source node and action IDs have no cross-document meaning. Native import
- * replaces flow contents; refuse that loss when a matched flow is nonempty. */
+/** Flow node and line IDs have no cross-document meaning. Append mapped topology
+ * rather than guessing matches or replacing destination-only content. */
 export function mergeBusinessDefinitions(input: {
   source: NativeDefinition[];
   draft: ModelDocument;
@@ -52,8 +52,9 @@ export function mergeBusinessDefinitions(input: {
   checkSource: (entry: NativeDefinition, allowed: readonly string[]) => void;
   functionIO: (functionId: string, ioId: string) => string;
   change: (kind: string, code: string, id: string, old?: unknown) => void;
+  warn: (message: string) => void;
 }) {
-  const { source, draft, selected, nextId, checkSource, functionIO, change } = input;
+  const { source, draft, selected, nextId, checkSource, functionIO, change, warn } = input;
   let entries = [...(draft.nativeDefinitions?.entries ?? [])];
   const allocate = (kind: NativeDefinitionKind) =>
     importIds(entries.filter((e) => e.kind === kind).flatMap((e) => attrs(e).ID ?? []));
@@ -121,7 +122,6 @@ export function mergeBusinessDefinitions(input: {
     const next = allocate(type);
     for (const [index, entry] of source.filter((e) => e.kind === type).entries()) {
       if (!selected.has(`${kind}:${index}`)) continue;
-      const a = attrs(entry);
       idOf(entry, source);
       const old = visibleMatch(entry);
       const id = old ? idOf(old, entries) : next();
@@ -134,6 +134,13 @@ export function mergeBusinessDefinitions(input: {
         patch.TaskTypeID = mapped('TaskType', entry.attributes.TaskTypeID);
         if (old && (attrs(old).RoleID || '') !== patch.RoleID)
           throw new Error('同じ業務 ID が別の職種にあります: ' + code);
+      }
+      if (entry.kind === 'SubjectArea' && old && children(entries, old.id).length) {
+        for (const name of ['BoundaryPosition', 'BoundarySize', 'BoundarySetting'] as const)
+          patch[name] = attrs(old)[name] ?? '';
+        warn(
+          `業務フロー ${code}: 宛先の境界と図形を保持して追記します。配置が重なる場合は編集してください。`,
+        );
       }
       const owner = put(entry, '$system', patch, old);
       const parts = children(source, entry.id);
@@ -172,8 +179,6 @@ export function mergeBusinessDefinitions(input: {
         }
       }
       if (entry.kind === 'SubjectArea') {
-        if (children(entries, owner.id).length)
-          throw new Error('宛先に要素がある業務フローを置き換えません: ' + (a.SortKey ?? ''));
         const nodeId = allocate('DataflowNode');
         const lineId = allocate('DataflowLine');
         const nodes = new Map<string, string>();

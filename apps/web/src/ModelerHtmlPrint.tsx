@@ -1,16 +1,38 @@
 import { useEffect, useRef, useState } from 'react';
 import { errorMessage } from './api';
 import { Modal } from './components';
-import { paperSizes, printMargin, type Paper } from './modeler-print-layout';
+import { paperSizes, pixelsPerMm, printMargin, type Paper } from './modeler-print-layout';
 import type { ContentPreview } from './project-content';
 import './modeler-print.css';
 
-export function htmlPrintSheet(paper: Paper, landscape: boolean, scale: number) {
+export function htmlPrintFit(paper: Paper, landscape: boolean, width: number, height: number) {
+  const [a, b] = paperSizes[paper];
+  const availableWidth = ((landscape ? b : a) - 2 * printMargin) * pixelsPerMm;
+  const availableHeight = ((landscape ? a : b) - 2 * printMargin) * pixelsPerMm;
+  if (![width, height].every((n) => Number.isFinite(n) && n > 0))
+    throw new Error('HTMLの印刷範囲を計測できません。');
+  const percent = Math.min(
+    100,
+    Math.floor(99 * Math.min(availableWidth / width, availableHeight / height)),
+  );
+  if (percent < 10)
+    throw new Error(
+      '用紙に収まる縮尺が10%未満です。用紙を変更するか複数ページで印刷してください。',
+    );
+  return percent;
+}
+
+export function htmlPrintSheet(
+  paper: Paper,
+  landscape: boolean,
+  scale: number,
+  reflowWidth?: number,
+) {
   if (!Number.isFinite(scale) || scale < 10 || scale > 300)
     throw new Error('縮尺は10～300%を指定してください。');
   const [a, b] = paperSizes[paper];
   return `@page { size: ${landscape ? b : a}mm ${landscape ? a : b}mm; margin: ${printMargin}mm; }
-    @media print { html { zoom: ${scale / 100} !important; } }
+    @media print { html { zoom: ${scale / 100} !important; ${reflowWidth ? `width: ${reflowWidth}px !important;` : ''} } }
     * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }`;
 }
 
@@ -32,6 +54,7 @@ export function ModelerHtmlPrint({ preview, file }: { preview?: ContentPreview; 
   const [paper, setPaper] = useState<Paper>('A4');
   const [landscape, setLandscape] = useState(false);
   const [scale, setScale] = useState('100');
+  const [fit, setFit] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   const html = printableProjectHtml(preview, file);
   useEffect(() => setLoaded(false), [html]);
@@ -48,11 +71,21 @@ export function ModelerHtmlPrint({ preview, file }: { preview?: ContentPreview; 
       if (frame.current === current) setBusy(false);
     };
     try {
-      style.textContent = htmlPrintSheet(paper, landscape, Number(scale));
-      target.head.append(style);
       await Promise.all([...target.images].map((image) => image.decode()));
       await target.fonts.ready;
       if (frame.current !== current || current.contentDocument !== target) return done();
+      const root = target.documentElement;
+      const width = Math.max(root.scrollWidth, target.body?.scrollWidth ?? 0);
+      const height = Math.max(root.scrollHeight, target.body?.scrollHeight ?? 0);
+      style.textContent = fit
+        ? htmlPrintSheet(
+            paper,
+            landscape,
+            htmlPrintFit(paper, landscape, width, height),
+            root.clientWidth,
+          )
+        : htmlPrintSheet(paper, landscape, Number(scale));
+      target.head.append(style);
       output.addEventListener('afterprint', done, { once: true });
       output.focus();
       output.print();
@@ -100,9 +133,14 @@ export function ModelerHtmlPrint({ preview, file }: { preview?: ContentPreview; 
                 </select>
               </label>
               <label>
+                <input type="checkbox" checked={fit} onChange={(e) => setFit(e.target.checked)} />{' '}
+                1ページに合わせる
+              </label>
+              <label>
                 縮尺 (%){' '}
                 <input
                   type="number"
+                  disabled={fit}
                   min={10}
                   max={300}
                   value={scale}
