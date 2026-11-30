@@ -11,8 +11,51 @@ import { reportFixture } from '../../../tests/fixtures/report-pdf';
 import { OperationalJournal, operationalSegmentKiB } from './operational-journal';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
+import { routeConfiguredOutput } from './configured-output-folder';
+import { readWorkspaceFile } from './workspace-files';
 
 const retention = { logDays: 1, segmentKiB: 8, outputSeconds: 25 };
+
+test('configured output is opt-in and no-clobber; native paths and traversal never create a copy', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-output-configuration-'));
+  const store = new ProjectStore(root);
+  try {
+    const id = store.create({ name: 'Output folder' }).id;
+    const main = join(root, id, 'data.sqlite3');
+    const bytes = Buffer.from('artifact');
+    for (const folder of ['C:/Desktop', 'native-reports', 'xtea://project/../reports'])
+      expect(() =>
+        routeConfiguredOutput(main, folder, 'run', 'output', 'out.pdf', bytes),
+      ).toThrow();
+    expect(
+      routeConfiguredOutput(main, undefined, 'run', 'output', 'out.pdf', bytes),
+    ).toBeUndefined();
+    expect(store.workspaceFiles(id).files).toEqual([]);
+    const saved = routeConfiguredOutput(
+      main,
+      'xtea://project/export',
+      'run',
+      'output',
+      'out.pdf',
+      bytes,
+    )!;
+    expect(saved.path).toBe('export/run/output/out.pdf');
+    expect(() =>
+      routeConfiguredOutput(
+        main,
+        'xtea://project/export',
+        'run',
+        'output',
+        'OUT.pdf',
+        Buffer.from('replacement'),
+      ),
+    ).toThrow('存在');
+    expect(Buffer.from(readWorkspaceFile(main, saved.path).bytes)).toEqual(bytes);
+  } finally {
+    await store.closeExecutions();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('retains XLSX in the owner namespace and reclaims only aged staging files from dead writers', () => {
   const root = mkdtempSync(join(tmpdir(), 'xtea-output-lifetime-'));
@@ -109,11 +152,33 @@ test('reconciles only a run whose journal writer is known to be gone, once', () 
       JSON.stringify({ ...base, executionId, v: 1, project: id, part: 0, writerPid: dead.pid }) +
         '\n',
     );
+    const sessionId = randomUUID();
+    writeFileSync(
+      join(project, '.execution-history', `${Date.now()}-${randomUUID()}.jsonl`),
+      JSON.stringify({
+        ...base,
+        sessionId,
+        sessionEvent: 'ACT',
+        executionId: '',
+        v: 1,
+        project: id,
+        part: 0,
+        writerPid: dead.pid,
+      }) + '\n',
+    );
     journal.recoverInterrupted();
     journal.recoverInterrupted();
     const entries = journal.list().entries.map((entry) => entry.record);
-    expect(entries.filter((entry) => entry.outcome === 'interrupted')).toMatchObject([
-      { executionId },
+    expect(
+      entries.filter((entry) => entry.outcome === 'interrupted' && !entry.sessionEvent),
+    ).toMatchObject([{ executionId }]);
+    expect(
+      entries.filter((entry) => entry.sessionId === sessionId && entry.sessionEvent === 'ERR'),
+    ).toMatchObject([
+      {
+        outcome: 'interrupted',
+        error: 'セッションのプロセスが停止しました。終了スクリプトは再実行されません。',
+      },
     ]);
     expect(entries.every((entry) => !Object.hasOwn(entry, 'writerPid'))).toBe(true);
   } finally {
@@ -130,8 +195,10 @@ test.each([false, true])(
     try {
       const project = store.create({ name: 'Operations' }).id;
       const f = executionFixture('Phases');
-      f.root.scripts[0]!.text = `
+      f.root.scripts[0]!.text = `// xtea:cooperative
       session.startProgress('Parent work', 2); session.incrementProgress();
+      var sum=0; for(var i=0;i<40000;i++) { sum+=i; }
+      if(sum!==799980000) throw Error('incorrect cooperative loop result');
       instance.setStatusMessage('old'); instance.setStatusMessage('new',true);
       instance.callFunction('${f.child.id}'); session.endProgress();
       instance.setProcessLog('parent done');
@@ -162,8 +229,10 @@ test.each([false, true])(
       const reopened = new ProjectStore(path);
       const rows = reopened.operationalHistory(project).entries.map(({ record }) => record);
       expect(rows.filter((row) => !row.sessionEvent)).toHaveLength(4);
-      expect(rows.filter((row) => row.sessionEvent)).toMatchObject([
-        { sessionEvent: 'ACT', executionId: '' },
+      const activation = rows.find((row) => row.sessionEvent === 'ACT')!;
+      expect(activation.executionId).toBe('');
+      expect(rows.filter((row) => row.sessionEvent === 'ERR')).toMatchObject([
+        { executionId: '', sessionId: activation.sessionId, outcome: 'failed' },
       ]);
       const parent = rows.find((row) => row.frameId && row.functionId === f.root.id)!;
       const child = rows.find((row) => row.functionId === f.child.id)!;
@@ -324,10 +393,33 @@ test('shows configured imported history without modifying control tables, and lo
     expect(store.legacyOperationalHistory(id)[0]).toMatchObject({ more: true });
     const second = store.legacyOperationalHistory(id, 100)[0]!;
     expect(second.rows).toHaveLength(1);
+    const first = store.legacyOperationalHistoryPage(id, 'browser', 0);
+    expect(first.tables[0]?.rows).toHaveLength(100);
+    expect(() => store.legacyOperationalHistoryPage(id, 'another', 100, first.cursor)).toThrow(
+      '表示期限',
+    );
+    expect(() => store.legacyOperationalHistoryPage(id, 'browser', 100)).toThrow('表示期限');
+    expect(store.legacyOperationalHistoryPage(id, 'browser', 100, first.cursor).tables[0]).toEqual(
+      second,
+    );
+    expect(store.legacyOperationalHistoryPage(id, 'browser', 0, first.cursor)).toEqual(first);
     expect(store.managedLegacyOperationalHistory(id, true)?.tables[0]?.rows).toHaveLength(101);
     expect(store.managedLegacyOperationalHistoryPage(id, false, 100)?.tables[0]).toEqual(second);
     expect(store.managedLegacyOperationalHistory(id, true)).toEqual(
       store.managedLegacyOperationalHistory(id),
+    );
+    store.maintenanceCommand(id, {
+      document: f.document.id,
+      table: f.table.id,
+      definitionRevision: 1,
+      operation: 'create',
+      values: { ID: '102', COUNT: '1', NRSESSION: 'newest', SQPROGRAM: '1', IDPROGRAM: f.root.id },
+    });
+    expect(store.legacyOperationalHistoryPage(id, 'browser', 100, first.cursor).tables[0]).toEqual(
+      second,
+    );
+    expect(store.legacyOperationalHistoryPage(id, 'browser', 0).tables[0]!.rows[0]?.NRSESSION).toBe(
+      'newest',
     );
     const later = structuredClone(f.definition);
     later.documents[0]!.functions[0]!.name = 'Changed label';

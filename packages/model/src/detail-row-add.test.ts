@@ -1,6 +1,11 @@
 import { expect, test } from 'vitest';
 import { applicationSchema, validateApplication } from './application';
-import { additionListControls, callToAdd, externalAdditionRows } from './detail-row-add';
+import {
+  additionListControls,
+  callToAdd,
+  externalAdditionRows,
+  rowAdditionProblems,
+} from './detail-row-add';
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
 
 test('RV07: candidate controls share final Position slots, alias keys and exact Number parsing after persistence', () => {
@@ -53,6 +58,18 @@ test('RV07: implicit candidate actions stay unnumbered, shadowed actions stay ab
     enabled: false,
     reason: '未対応の候補操作です: OUTPUT',
   });
+});
+
+test('Web candidates need a physical source key before a selectable offer can be built', () => {
+  const f = rowAdditionFixture('KeylessCandidate');
+  expect(rowAdditionProblems(f.document, f.edit, 'list')).toEqual([]);
+  const original = f.source.keys;
+  f.source.keys = [];
+  expect(rowAdditionProblems(f.document, f.edit, 'list')).toEqual([
+    expect.stringContaining('物理主キー'),
+  ]);
+  f.source.keys = original;
+  expect(rowAdditionProblems(f.document, f.edit, 'list')).toEqual([]);
 });
 
 test('CALL_TO_ADD parses native ordered mappings, rejects truncated/unequal/duplicate definitions', () => {

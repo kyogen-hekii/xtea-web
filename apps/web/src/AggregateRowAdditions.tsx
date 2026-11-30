@@ -638,18 +638,24 @@ export function AggregateRowAdditions({
                   <button
                     type="button"
                     className="button secondary"
-                    disabled={busy || !!delivery || !!state.child || state.page.offset === 0}
-                    onClick={() =>
-                      searchPage(Math.max(0, state.page!.offset - state.page!.limit), true)
-                    }
+                    aria-disabled={candidateLocked || state.page.offset === 0 || undefined}
+                    data-modal-keep-focus
+                    onClick={() => {
+                      if (!candidateLocked && state.page!.offset > 0)
+                        searchPage(Math.max(0, state.page!.offset - state.page!.limit), true);
+                    }}
                   >
                     前の候補ページ
                   </button>
                   <button
                     type="button"
                     className="button secondary"
-                    disabled={busy || !!delivery || !!state.child || !state.page.hasMore}
-                    onClick={() => searchPage(state.page!.offset + state.page!.limit, true)}
+                    aria-disabled={candidateLocked || !state.page.hasMore || undefined}
+                    data-modal-keep-focus
+                    onClick={() => {
+                      if (!candidateLocked && state.page!.hasMore)
+                        searchPage(state.page!.offset + state.page!.limit, true);
+                    }}
                   >
                     次の候補ページ
                   </button>

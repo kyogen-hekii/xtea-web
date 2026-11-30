@@ -805,6 +805,21 @@ export function FunctionRunner({
           <Icon name="refresh" />
           {searched ? '再読み込み' : '検索'}
         </button>
+        {fn.type === 'XF100' && sort && (
+          <button
+            type="button"
+            className="button subtle"
+            disabled={listBusy}
+            onClick={() => {
+              setSort('');
+              setDirection('asc');
+              setReadToken(crypto.randomUUID());
+              setOffset(0);
+            }}
+          >
+            定義順に戻す
+          </button>
+        )}
       </div>
       <MetadataFilters
         id={id}
@@ -871,7 +886,16 @@ export function FunctionRunner({
               <thead>
                 <tr>
                   {columns.map((column, index) => (
-                    <th key={index}>
+                    <th
+                      key={index}
+                      aria-sort={
+                        sort === column.source
+                          ? direction === 'asc'
+                            ? 'ascending'
+                            : 'descending'
+                          : undefined
+                      }
+                    >
                       <button
                         className="text-button"
                         onClick={() => {

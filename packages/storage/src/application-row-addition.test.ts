@@ -186,7 +186,7 @@ test('candidate paging offers only the current window after parent and search fi
   } finally {
     await store.closeExecutions();
   }
-});
+}, 90_000); // 200 individual durable candidate seeds on Windows.
 
 test('candidate controls and the active offer guard staging independently of HTTP or a browser', async () => {
   const { model, store, id, draft, add } = setup(false, ({ edit }) => {
@@ -318,6 +318,16 @@ test('a retained candidate filter waits for its child and only exchanges GET on 
       ),
     ).toEqual(state);
   }
+  state = await request({
+    action: 'list',
+    draft,
+    offerId: offer.offerId,
+    query: { search: 'not accepted', offset: 0, direction: 'asc' },
+  });
+  expect(dialog().snapshot.rowAddition).toMatchObject({
+    candidateSearch: '',
+    filterDraft: { 0: '候補2' },
+  });
   state = await request({
     action: 'list',
     draft,

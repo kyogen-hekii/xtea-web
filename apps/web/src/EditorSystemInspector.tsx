@@ -274,6 +274,12 @@ export function EditorSystemInspector({
             {keys.map((key) => (
               <label key={key}>
                 {labels[key] ?? key}
+                {key === 'OutputFolder' && (
+                  <small className="muted">
+                    xtea://project/reports のように指定すると、オーナーが完了した PDF
+                    をスクリプトと共用する作業領域へ自動保存します。
+                  </small>
+                )}
                 {key === 'DateFormat' ? (
                   <select
                     aria-label={labels[key]}

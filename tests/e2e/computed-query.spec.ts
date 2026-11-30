@@ -11,6 +11,7 @@ test('XF100 source-row blocks use the physical order before computed selection',
   const fn = fixture.documents[0]!.functions.find((fn) => fn.id === id + '_COMPUTED')!;
   fn.attributes.InitialReadCount = '1';
   fn.attributes.OrderBy = id + '_TASK.SEQ(D)';
+  fn.columns.find((item) => item.source === id + '_TASK.LABEL')!.caption = '名称';
   fn.filters.push({
     source: id + '_TASK.LABEL',
     caption: '候補ベクトル',
@@ -61,6 +62,14 @@ test('XF100 source-row blocks use the physical order before computed selection',
   await dialog.getByRole('button', { name: '続きを読む', exact: true }).click();
   await expect(dialog.getByRole('cell', { name: 'row 30', exact: true })).toBeVisible();
   await expect(dialog.getByRole('cell', { name: 'row 29', exact: true })).toHaveCount(0);
+  await dialog.getByRole('columnheader').filter({ hasText: '名称' }).getByRole('button').click();
+  await expect(dialog.getByRole('columnheader').filter({ hasText: '名称' })).toHaveAttribute(
+    'aria-sort',
+    'ascending',
+  );
+  await dialog.getByRole('button', { name: '定義順に戻す' }).click();
+  await expect(dialog.getByRole('cell', { name: 'row 31', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('cell', { name: 'row 30', exact: true })).toHaveCount(0);
   await dialog
     .getByRole('textbox', { name: '検索条件 候補ベクトル', exact: true })
     .fill('row %9;row 3_0;row %0');

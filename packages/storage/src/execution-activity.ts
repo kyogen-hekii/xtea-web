@@ -141,7 +141,7 @@ export class ExecutionActivity {
     }
   }
 
-  finish(state: ExecutionState) {
+  finish(state: ExecutionState, outputWarning?: string) {
     // Detached consoles may update after their modal finishes; the run summary
     // is written once and frame records settle independently.
     if (this.#finished) return;
@@ -160,6 +160,7 @@ export class ExecutionActivity {
       ...outcome,
       endedAt: new Date().toISOString(),
       commits: state.commits,
+      ...(outputWarning && !('error' in outcome && outcome.error) && { error: outputWarning }),
     });
   }
 

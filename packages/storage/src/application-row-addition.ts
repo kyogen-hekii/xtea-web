@@ -189,7 +189,10 @@ export class AggregateRowAddition {
       candidates: page.records,
       page,
       candidateSearch: query.search,
-      filterDraft: { ...page.filterDefaults, ...JSON.parse(query.filters ?? '{}') } as RecordValues,
+      filterDraft:
+        input.offerId === undefined
+          ? ({ ...page.filterDefaults, ...JSON.parse(query.filters ?? '{}') } as RecordValues)
+          : this.value.filterDraft,
     };
     return this.state();
   }
@@ -284,13 +287,14 @@ export class AggregateRowAddition {
       )
         throw new StorageError('この検索条件から候補を呼び出せません。', 422);
       const previous = JSON.parse(this.query.filters ?? '{}') as RecordValues;
-      const values: RecordValues = {};
-      for (const [index, field] of list.filters.entries())
-        values[String(index)] =
-          this.value.filterDraft?.[String(index)] ??
-          previous[String(index)] ??
-          this.value.page?.filterDefaults?.[String(index)] ??
-          filterInitialValue(field.options);
+      const values: RecordValues = {
+        ...Object.fromEntries(
+          list.filters.map((field, index) => [index, filterInitialValue(field.options)]),
+        ),
+        ...this.value.page?.filterDefaults,
+        ...previous,
+        ...this.value.filterDraft,
+      };
       for (const [index, value] of Object.entries(input.filter.values)) {
         if (!/^(0|[1-9]\d*)$/.test(index) || !list.filters[Number(index)])
           throw new StorageError('検索条件への引数が不正です。', 422);
@@ -303,8 +307,11 @@ export class AggregateRowAddition {
       const target = recordPromptFunction(document, call);
       const parameters = {
         ...promptParameters(call, (source) => {
-          const index = list.filters.findIndex((field) => field.source === source);
-          return index < 0 ? undefined : values[String(index)];
+          const indexes = list.filters.flatMap((field, index) =>
+            field.source === source ? [index] : [],
+          );
+          if (indexes.length > 1) throw new StorageError('検索条件の送信元が重複しています。', 422);
+          return indexes.length ? values[String(indexes[0])] : undefined;
         }),
         RETURN_TO: fn.id,
       };

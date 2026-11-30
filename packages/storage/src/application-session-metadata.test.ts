@@ -172,6 +172,45 @@ test('an unlabelled cookie session expires after inactivity without replacing a 
   }
 });
 
+test('embedded default client expires and logs forced retirement without expiring another client', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'xtea-embedded-idle-'));
+  vi.useFakeTimers();
+  const store = new ProjectStore(directory);
+  store.enableSessionWorkspaceRoots();
+  try {
+    const f = executionFixture('Embedded idle');
+    const project = store.create({ name: 'Embedded idle' }).id;
+    store.saveApplication(project, 0, f.definition);
+    store.applyApplication(project, 1, f.document.id);
+    const initial = store.activeApplication(project).session.id;
+    const other = store.activeApplication(project, 'explicit-host').session.id;
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect(store.activeApplication(project).session.id).toBe(initial);
+    await vi.advanceTimersByTimeAsync(29 * 60_000);
+    expect(
+      store
+        .operationalHistory(project)
+        .entries.some(
+          ({ record }) => record.sessionId === initial && record.sessionEvent === 'ERR',
+        ),
+    ).toBe(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(
+      store
+        .operationalHistory(project)
+        .entries.filter(
+          ({ record }) => record.sessionId === initial && record.sessionEvent === 'ERR',
+        ),
+    ).toHaveLength(1);
+    expect(store.activeApplication(project).session.id).not.toBe(initial);
+    expect(store.activeApplication(project, 'explicit-host').session.id).toBe(other);
+  } finally {
+    await store.closeExecutions();
+    vi.useRealTimers();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('ending the last project session clears its unlabelled timer immediately', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'xtea-m2-idle-end-'));
   vi.useFakeTimers();

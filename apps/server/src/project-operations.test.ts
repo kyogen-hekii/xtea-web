@@ -5,6 +5,7 @@ import { expect, test, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { reportFixture } from '../../../tests/fixtures/report-pdf';
 import { ProjectStore } from '@xtea/storage';
+import { newField } from '@xtea/model';
 import { ownerApp } from '../../../tests/fixtures/owner-auth';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
@@ -27,6 +28,7 @@ test('only the authenticated owner can read or change operational settings and m
       body: JSON.stringify(policy),
     };
     expect((await app.rawRequest(path)).status).toBe(401);
+    expect((await app.rawRequest(path + '/legacy/managed/download')).status).toBe(401);
     expect((await app.rawRequest(path + '/retention', put)).status).toBe(401);
     const initial = await app.request(path);
     expect(initial.status).toBe(200);
@@ -43,8 +45,28 @@ test('only the authenticated owner can read or change operational settings and m
     ).toBe(422);
     expect(await (await app.request(path)).json()).toMatchObject({ policy });
     const f = executionFixture('RestrictedHistory');
+    f.document.attributes.SessionTable = f.table.id;
+    f.table.fields.push(newField('NRSESSION', 'Legacy number'));
     store.saveApplication(id, 0, f.definition);
     store.applyApplication(id, 1, f.document.id);
+    expect((await app.request(path + '/legacy/managed/download')).status).toBe(404);
+    const first = await (await app.request(path + '/legacy')).json();
+    expect(first.cursor).toEqual(expect.any(String));
+    expect((await app.request(path + '/legacy?offset=100')).status).toBe(409);
+    expect((await app.request(path + `/legacy?offset=100&cursor=${first.cursor}`)).status).toBe(
+      200,
+    );
+    expect(
+      (await app.request(path + '/legacy/managed', { ...put, method: 'POST', body: '{}' })).status,
+    ).toBe(200);
+    const archive = await app.request(path + '/legacy/managed/download');
+    expect(archive.headers.get('content-disposition')).toContain('xtea-control-history.json');
+    expect(await archive.json()).toMatchObject({
+      format: 'xtea-control-history',
+      version: 1,
+      revision: 1,
+      tables: [{ table: f.table.id, rows: [] }],
+    });
     await new ProjectUsers(root).create(
       id,
       {
@@ -114,6 +136,7 @@ test('owner can recover a settled PDF from a fresh login after reopening the sto
   let reopened: ProjectStore | undefined;
   try {
     const f = reportFixture('Retained');
+    f.document.attributes.OutputFolder = 'xtea://project/auto';
     const id = store.create({ name: 'Retained PDF' }).id;
     store.saveApplication(id, 0, f.definition);
     store.applyApplication(id, 1, f.document.id);
@@ -141,6 +164,12 @@ test('owner can recover a settled PDF from a fresh login after reopening the sto
     expect(pdf.status).toBe(200);
     const bytes = Buffer.from(await pdf.arrayBuffer());
     expect(bytes.subarray(0, 5).toString()).toBe('%PDF-');
+    const autoPath = `auto/${run.id}/${run.outputs[0].id}/${log.downloads[0].name}`;
+    const automatic = await fresh.request(
+      `${path}/workspace/download?path=${encodeURIComponent(autoPath)}`,
+    );
+    expect(automatic.status).toBe(200);
+    expect(Buffer.from(await automatic.arrayBuffer())).toEqual(bytes);
     const archive = (destination: string, target?: 'workspace') => ({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

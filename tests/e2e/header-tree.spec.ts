@@ -75,7 +75,9 @@ test('XF300 structure attributes save and apply; expansion, reverse and header s
     tree.getByRole('button', { name: '起点: 部品A', exact: true }).locator('img'),
   ).toBeVisible();
   await expect(tree.getByText('アイコン利用不可', { exact: true }).first()).toBeVisible();
-  await expect(tree.getByText('2026 / X — 見出しなし')).toBeVisible();
+  const missing = tree.getByText('2026 / X — 見出しなし');
+  await expect(missing).toBeVisible();
+  await expect(missing.locator('[data-tree-default-icon]')).toHaveAttribute('aria-hidden', 'true');
   await pressKey(tree.getByRole('button', { name: '展開: 部品B: AB', exact: true }), 'Enter');
   await expect(
     tree.getByRole('button', { name: '折りたたむ: 部品B: AB', exact: true }),

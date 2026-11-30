@@ -12,9 +12,9 @@ test('restores progress and lets the owner inspect the settled log and change re
   ).json();
   const base = '/api/projects/' + project.id;
   const f = executionFixture('ProgressHistory');
-  f.root.scripts[0]!.text = `
+  f.root.scripts[0]!.text = `// xtea:cooperative
     session.startProgress('取込進捗', 3); session.incrementProgress();
-    for (var i=0; i<10000; i++) { if(i%1000===0) session.yieldProgress(); }
+    for (var i=0; i<40000; i++) { if(i%1000===0) continue; }
     instance.setStatusMessage('置換前'); instance.setStatusMessage('置換後', true);
     var d=session.getOptionDialog(); d.addOption('続ける'); d.request('履歴の入力待ち');
     session.endProgress(); instance.setProcessLog('処理を記録しました');
@@ -122,6 +122,9 @@ test('managed legacy history opens the verified capture definition, not the curr
   const panel = page.getByRole('region', { name: '実行履歴と保持設定' });
   await panel.getByRole('button', { name: '旧履歴を管理領域へ移行' }).click();
   await expect(panel.getByText(/移行済み履歴（定義版 1）/)).toBeVisible();
+  const exported = page.waitForEvent('download');
+  await panel.getByRole('link', { name: '移行済み履歴を JSON で保存' }).click();
+  expect((await exported).suggestedFilename()).toBe('xtea-control-history.json');
   f.document.name = 'A later definition';
   expect(
     (
@@ -149,6 +152,7 @@ test('owner can download a settled PDF from operational history', async ({ page 
   ).json();
   const base = `/api/projects/${project.id}`;
   const f = reportFixture('RetainedUI');
+  f.document.attributes.OutputFolder = 'xtea://project/browser-output';
   expect(
     (
       await page.request.put(base + '/application', {
@@ -166,7 +170,13 @@ test('owner can download a settled PDF from operational history', async ({ page 
   const run = await page.request.post(`${base}/execute/${f.root.id}/start`, {
     data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
   });
-  expect((await run.json()).status).toBe('completed');
+  const result = await run.json();
+  expect(result.status).toBe('completed');
+  const first = result.outputs[0];
+  const history = await (await page.request.get(`${base}/operation-history`)).json();
+  const artifact = history.downloads.find((item: { output: string }) => item.output === first.id);
+  const automatic = encodeURIComponent(`browser-output/${result.id}/${first.id}/${artifact.name}`);
+  expect((await page.request.get(`${base}/workspace/download?path=${automatic}`)).ok()).toBe(true);
   await page.goto(`/#/projects/${project.id}/run`);
   const panel = page.getByRole('region', { name: '実行履歴と保持設定' });
   await panel.getByRole('button', { name: '実行履歴を表示', exact: true }).click();

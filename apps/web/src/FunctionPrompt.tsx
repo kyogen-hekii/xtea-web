@@ -569,6 +569,22 @@ export function FunctionPrompt({
         {!searched && <p role="status">検索を押すまで一覧は読み込みません。</p>}
         {page && (
           <>
+            {sort && (
+              <button
+                type="button"
+                className="button subtle"
+                disabled={actionsBusy}
+                onClick={() => {
+                  setSort('');
+                  setDirection('asc');
+                  setSearchRequest(crypto.randomUUID());
+                  setOffset(0);
+                  setSelectedRows([]);
+                }}
+              >
+                定義順に戻す
+              </button>
+            )}
             <RuntimeOutputMenu
               actions={actions
                 .filter((action) => action.action === 'OUTPUT')
@@ -595,6 +611,13 @@ export function FunctionPrompt({
                       {columns.map((column, index) => (
                         <th
                           key={index}
+                          aria-sort={
+                            sort === column.source
+                              ? direction === 'asc'
+                                ? 'ascending'
+                                : 'descending'
+                              : undefined
+                          }
                           style={{
                             width: screenItemLayout(document, table.id, column, true).width,
                           }}

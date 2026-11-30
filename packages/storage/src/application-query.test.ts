@@ -214,6 +214,24 @@ test('computed decimal filters and sorting retain twenty-digit precision and sig
   );
 });
 
+test('XF100 click ordering uses typed values and returns to the definition order with the same filter', async () => {
+  const { store, id } = setup('SortCycle', 4);
+  try {
+    const input = { filters: '{"0":"","3":"a計画"}' };
+    const run = (sort?: string, direction: 'asc' | 'desc' = 'asc') =>
+      store
+        .applicationList(id, 'SortCycle_COMPUTED', { ...input, sort, direction })
+        .records.map(({ key }) => key.SEQ);
+    expect(run()).toEqual(['1', '2', '3', '4']); // RANK(D) is computed.
+    expect(run('SortCycle_TASK.EXACT', 'desc')).toEqual(['4', '2', '3', '1']);
+    expect(run('SortCycle_TASK.EXACT')).toEqual(['1', '2', '3', '4']);
+    expect(run('SortCycle_TASK.LABEL', 'desc')).toEqual(['4', '3', '2', '1']);
+    expect(run()).toEqual(['1', '2', '3', '4']);
+  } finally {
+    await store.closeExecutions();
+  }
+});
+
 test('XF100 reads all computed candidates beyond 1000 while detail predicates retain their bounds', () => {
   const { store, id } = setup('BOUND', 501);
   const all = store.applicationList(id, 'BOUND_COMPUTED', { readAll: true });

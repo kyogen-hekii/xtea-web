@@ -165,8 +165,11 @@ test('XF310 candidates page after filtering and restore the active page', async 
   await page.getByRole('button', { name: '候補から行を追加' }).click();
   const dialog = page.getByRole('dialog', { name: '行追加候補' });
   await expect(dialog.getByRole('checkbox')).toHaveCount(200);
-  await dialog.getByRole('button', { name: '次の候補ページ' }).click();
+  const next = dialog.getByRole('button', { name: '次の候補ページ' });
+  await next.click();
   await expect(dialog.getByRole('checkbox')).toHaveCount(3);
+  await expect(next).toBeFocused();
+  await expect(next).toHaveAttribute('aria-disabled', 'true');
   await reloadSettled(page);
   await expect(dialog.getByRole('checkbox')).toHaveCount(3);
   await dialog.getByRole('checkbox').first().check();

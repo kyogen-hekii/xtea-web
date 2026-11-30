@@ -1,5 +1,6 @@
 import {
   sourceField,
+  primaryKey,
   type ModelDocument,
   type ModelFunction,
   type ModelButton,
@@ -197,6 +198,15 @@ export function rowAdditionProblems(
     const table = document.tables.find((t) => t.id === list.table);
     if (!list.table) errors.push('行追加候補テーブルを明示してください（原典交換属性は未照合）。');
     else if (!table) errors.push('行追加候補テーブルがありません: ' + list.table);
+    else {
+      const keys = primaryKey(table);
+      if (
+        !keys.length ||
+        new Set(keys).size !== keys.length ||
+        keys.some((key) => !table.fields.some((field) => field.id === key && !field.virtual))
+      )
+        errors.push('行追加候補テーブルには物理主キーが必要です: ' + table.id);
+    }
     for (const source of [...list.columns, ...list.filters]
       .map((f) => f.source)
       .concat(

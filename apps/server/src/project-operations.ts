@@ -56,10 +56,12 @@ export function projectOperationRoutes(store: ProjectStore, sessions: OwnerSessi
       );
     })
     .get('/api/projects/:id/operation-history/legacy', (c) => {
-      requireCurrentOwner(c, sessions);
+      const owner = requireCurrentOwner(c, sessions);
       const offset = Number(c.req.query('offset') ?? 0);
       c.header('Cache-Control', 'no-store');
-      return c.json({ offset, tables: store.legacyOperationalHistory(c.req.param('id'), offset) });
+      return c.json(
+        store.legacyOperationalHistoryPage(c.req.param('id'), owner, offset, c.req.query('cursor')),
+      );
     })
     .get('/api/projects/:id/operation-history/legacy/managed', (c) => {
       requireCurrentOwner(c, sessions);
@@ -73,6 +75,15 @@ export function projectOperationRoutes(store: ProjectStore, sessions: OwnerSessi
       c.header('Cache-Control', 'no-store');
       const page = store.managedLegacyOperationalHistoryPage(c.req.param('id'), true, 0);
       return c.json(page && { ...page, offset: 0 });
+    })
+    .get('/api/projects/:id/operation-history/legacy/managed/download', (c) => {
+      requireCurrentOwner(c, sessions);
+      const archive = store.managedLegacyOperationalHistory(c.req.param('id'));
+      c.header('Cache-Control', 'no-store');
+      if (!archive) return c.json({ error: '移行済み履歴はありません。' }, 404);
+      c.header('Content-Disposition', 'attachment; filename="xtea-control-history.json"');
+      c.header('X-Content-Type-Options', 'nosniff');
+      return c.json({ format: 'xtea-control-history', version: 1, ...archive });
     })
     .get('/api/projects/:id/operation-history/definition/:revision', (c) => {
       requireCurrentOwner(c, sessions);

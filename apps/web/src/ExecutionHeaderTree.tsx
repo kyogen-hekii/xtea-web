@@ -93,7 +93,22 @@ export function ExecutionHeaderTree({
       ? icons.urls
       : undefined;
   const renderIcon = (node: HeaderTreeNode) => {
-    if (!node.icon) return null;
+    if (!node.icon) {
+      // Use a local decorative fallback, not an asset reference or a runtime request.
+      const glyph =
+        node.status === 'cycle'
+          ? '↻'
+          : node.status === 'missing'
+            ? '◇'
+            : node.children?.length === 0
+              ? '▱'
+              : '▸';
+      return (
+        <span aria-hidden="true" className="muted" data-tree-default-icon>
+          {glyph}{' '}
+        </span>
+      );
+    }
     if (scope.role === 'runtime')
       return <ScopedTreeIcon project={projectId} run={scope.runId} node={node.id} />;
     const url = currentIcons?.[node.icon];

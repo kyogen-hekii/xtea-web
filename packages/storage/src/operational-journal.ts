@@ -427,12 +427,13 @@ export class OperationalJournal {
     for (const name of readdirSync(dir)) {
       if (!segmentPattern.test(name)) continue;
       const record = this.#read(dir, name);
-      if (!record || record.frameId || record.sessionEvent || !uuid.test(record.executionId))
-        continue;
-      if (record.endedAt) finished.add(record.executionId);
+      if (!record || record.frameId) continue;
+      const id = record.sessionEvent ? record.sessionId : record.executionId;
+      if (!uuid.test(id)) continue;
+      if (record.endedAt) finished.add(id);
       else if (record.outcome === 'running' && record.writerPid) {
         const { writerPid, part: _part, ...row } = record;
-        starts.set(row.executionId, { name, record: row, writerPid });
+        starts.set(id, { name, record: row, writerPid });
       }
     }
     const { segmentKiB } = this.policy();
@@ -444,7 +445,11 @@ export class OperationalJournal {
           ...record,
           outcome: 'interrupted',
           endedAt: new Date(this.now()).toISOString(),
-          error: '実行プロセスが停止しました。確定済みの変更は保存データで確認してください。',
+          ...(record.sessionEvent === 'ACT' && { sessionEvent: 'ERR' as const }),
+          error:
+            record.sessionEvent === 'ACT'
+              ? 'セッションのプロセスが停止しました。終了スクリプトは再実行されません。'
+              : '実行プロセスが停止しました。確定済みの変更は保存データで確認してください。',
         },
         segmentKiB,
         `${name.slice(0, 13)}-${id}.jsonl`,

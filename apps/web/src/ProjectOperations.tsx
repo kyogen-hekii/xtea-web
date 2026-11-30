@@ -6,6 +6,7 @@ import { LiveStatus, Notice, ScrollRegion } from './components';
 import { downloadRuntimeFile } from './runtime-download';
 type LegacyHistory = {
   offset: number;
+  cursor?: string;
   document?: string;
   revision?: number;
   definitionSha256?: string;
@@ -107,17 +108,29 @@ export function ProjectOperations({ id }: { id: string }) {
       setBusy(false);
     }
   }
-  async function loadLegacy(mode: 'live' | 'migrate' | 'managed' = 'live', offset = 0) {
+  async function loadLegacy(
+    mode: 'live' | 'migrate' | 'managed' = 'live',
+    offset = 0,
+    cursor?: string,
+  ) {
     if (busy) return;
     setBusy(true);
     setError('');
     setAnnouncement('');
     try {
       const response = await trackedFetch(
-        path + '/legacy' + (mode === 'live' ? '' : '/managed') + `?offset=${offset}`,
-        {
-          method: mode === 'migrate' ? 'POST' : 'GET',
-        },
+        path +
+          '/legacy' +
+          (mode === 'live' ? '' : '/managed') +
+          `?offset=${offset}` +
+          (cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''),
+        mode === 'migrate'
+          ? {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: '{}',
+            }
+          : undefined,
       );
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? '旧制御表を読み取れませんでした。');
@@ -528,6 +541,11 @@ export function ProjectOperations({ id }: { id: string }) {
             移行時の定義版を確認
           </button>
         )}
+      {legacyMode === 'managed' && legacy && (
+        <a className="button secondary" href={path + '/legacy/managed/download'}>
+          移行済み履歴を JSON で保存
+        </a>
+      )}
       {legacy && !legacy.tables.length && <p>適用済み定義に旧制御表の設定はありません。</p>}
       {legacy && (legacy.offset > 0 || legacy.tables.some((table) => table.more)) && (
         <div aria-label="旧履歴ページ">
@@ -536,7 +554,9 @@ export function ProjectOperations({ id }: { id: string }) {
             type="button"
             className="button secondary"
             disabled={busy || legacy.offset === 0}
-            onClick={() => void loadLegacy(legacyMode, Math.max(0, legacy.offset - 100))}
+            onClick={() =>
+              void loadLegacy(legacyMode, Math.max(0, legacy.offset - 100), legacy.cursor)
+            }
           >
             旧履歴の前の100件
           </button>{' '}
@@ -544,7 +564,7 @@ export function ProjectOperations({ id }: { id: string }) {
             type="button"
             className="button secondary"
             disabled={busy || !legacy.tables.some((table) => table.more)}
-            onClick={() => void loadLegacy(legacyMode, legacy.offset + 100)}
+            onClick={() => void loadLegacy(legacyMode, legacy.offset + 100, legacy.cursor)}
           >
             旧履歴の次の100件
           </button>

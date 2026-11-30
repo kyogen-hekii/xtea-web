@@ -101,6 +101,7 @@ import {
 } from './connection-authorization';
 import { operatorInputLimit } from './application-operator-input';
 import { compatibleScript, xf000TimerProgram } from './application-script-syntax';
+import { cooperativeScript } from './cooperative-script';
 import {
   functionStartIssues,
   scriptFunctionsText,
@@ -7584,7 +7585,15 @@ export class BorrowedXf000Execution {
       }
       try {
         if (source !== undefined)
-          unwrap(await vm.evalCodeAsync(source, 'execute script'), 'execute script').dispose();
+          unwrap(
+            await vm.evalCodeAsync(
+              activity && !this.#options.externalScript && !console
+                ? cooperativeScript(source)
+                : source,
+              'execute script',
+            ),
+            'execute script',
+          ).dispose();
       } catch (error) {
         if (this.#failure || isTerminalHostError(error)) throw this.#failure ?? error;
         guard();
@@ -14053,7 +14062,15 @@ export class ScriptExecution {
         } else {
           try {
             if (source !== undefined)
-              unwrap(await vm.evalCodeAsync(source, 'execute script'), 'execute script').dispose();
+              unwrap(
+                await vm.evalCodeAsync(
+                  activity && !this.serviceTurn && !consoleMode
+                    ? cooperativeScript(source)
+                    : source,
+                  'execute script',
+                ),
+                'execute script',
+              ).dispose();
           } catch (error) {
             // Direct and child XF000.execute return Map99 for ordinary script
             // exceptions (XF000.java:349–357,579–627). Console, external stop

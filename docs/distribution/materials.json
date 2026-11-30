@@ -8730,6 +8730,16 @@
       "originals": ["driver/help/Session.HTML", "XeadDriver/src/xeadDriver/Session.java"],
       "change": "S10/S11 Web Session aliases, virtual identifiers and credential refusals; shared S18/R01 model metadata and Derby-only compression refusal. No copied Java bodies."
     },
+    "packages/storage/src/configured-output-folder.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/System.HTML", "XeadDriver/src/xeadDriver/Session.java"],
+      "change": "I09 portable opt-in output routing using the existing create-only Web workspace adapter, not native host file access."
+    },
+    "packages/storage/src/cooperative-script.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Session.HTML", "XeadDriver/src/xeadDriver/XF000.java"],
+      "change": "S25 opt-in Web loop instrumentation for Asyncify progress and I/O responsiveness; no copied Java code."
+    },
     "packages/storage/src/application-session-login-script.ts": {
       "classification": "project-authored",
       "originals": [

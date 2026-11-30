@@ -25,6 +25,7 @@ import {
   recordReportControlsFixture,
   recordReportControlSeeds,
 } from '../../../tests/fixtures/r14-record-report';
+import { systemVariantsFixture } from '../../../tests/fixtures/system-variants';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
@@ -1444,8 +1445,11 @@ test('FOR BIT DATA scalar controls reuse Base64 validation, preserve correctable
   }
 });
 
-test('PROMPT_CALL also invokes retained non-list functions and exchanges only their server-owned reply', async () => {
+test('PROMPT_CALL exchanges a retained child variant value without modifying the parent draft until success', async () => {
+  const variant = systemVariantsFixture('PromptVariant');
   const f = setup('ScriptPrompt', (model) => {
+    model.document.tables.push(variant.table);
+    model.document.attributes.VariantsTable = variant.table.id;
     const child = newFunction('ReplyFunction', model.catalog, 'XF000');
     child.scripts = [
       {
@@ -1454,7 +1458,10 @@ test('PROMPT_CALL also invokes retained non-list functions and exchanges only th
         event: 'execute',
         phase: '',
         attributes: {},
-        text: "instance.returnMap.put('ANSWER','child answer');instance.returnMap.put('RETURN_CODE','00');",
+        text: `const reply = session.getOptionDialog(); reply.addOption('Cancel'); reply.addOption('Apply');
+          const choice = reply.request('Read variant');
+          instance.returnMap.put('ANSWER',session.getSystemVariantString('RECORD_DEFAULT'));
+          instance.returnMap.put('RETURN_CODE', choice === 1 ? '00' : '01');`,
       },
     ];
     model.document.functions.push(child);
@@ -1463,13 +1470,32 @@ test('PROMPT_CALL also invokes retained non-list functions and exchanges only th
       model.table.id +
       '.SEARCH)';
   });
+  f.store.maintenanceCommand(f.id, {
+    document: f.document.id,
+    table: variant.table.id,
+    definitionRevision: 1,
+    operation: 'create',
+    values: {
+      IDVARIANT: 'RECORD_DEFAULT',
+      TXNAME: 'Prompt',
+      TXTYPE: 'STRING',
+      TXVALUE: '  child answer  ',
+    },
+  });
   let state = await f.start();
   state = await f.reply(state, { action: 'recordTab', source: 'extra' });
-  state = await f.reply(state, {
-    action: 'prompt',
-    source: f.table.id + '.SEARCH',
-    values: { [f.table.id + '.NOTE']: 'pending' },
-  });
+  const search = f.table.id + '.SEARCH';
+  const before = record(state).values[search];
+  for (const choice of [0, 1]) {
+    state = await f.reply(state, {
+      action: 'prompt',
+      source: search,
+      values: { [f.table.id + '.NOTE']: 'pending' },
+    });
+    expect(state.pending?.dialog.kind).toBe('option');
+    state = await f.reply(state, { choice });
+    expect(record(state).values[search]).toBe(choice === 0 ? before : 'child answer');
+  }
   expect(record(state).tab).toBe('extra');
   expect(record(state).values[f.table.id + '.SEARCH']).toBe('child answer');
   expect(record(state).values[f.table.id + '.NOTE']).toBe('pending');

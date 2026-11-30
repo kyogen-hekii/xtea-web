@@ -22,6 +22,7 @@ import {
   retainedOutputMime,
   type RuntimeOutputBinding,
 } from './operational-journal';
+import { routeConfiguredOutput } from './configured-output-folder';
 import type { ActivityRecord, OperationalHistory, OperationalPolicy } from '@xtea/model';
 export { checkOperationalPolicy } from './operational-journal';
 import { serviceFunction } from './xf000-service';
@@ -29,6 +30,7 @@ export { serviceFunction } from './xf000-service';
 import { resolveOutputAssetFromAssets } from './runtime-output-assets';
 import type { WorkspaceMergeConflict } from './application-workspace-port';
 import {
+  LegacyHistoryBrowse,
   legacyHistoryMigrationLimit,
   legacyHistoryPageSize,
   legacySessionHistory,
@@ -637,10 +639,17 @@ export class ProjectStore {
   private readonly releasingTabs = new Map<string, Promise<void>>();
   private readonly unlabelledLeases = new Map<string, NodeJS.Timeout>();
   private readonly operationalSweep: NodeJS.Timeout;
+  /** The implicit embedded client has no browser page or logout signal. */
+  private observeLocalClient(client: string) {
+    if (client === this.localClient) this.renewClientLease(client);
+  }
   /** Cookie-scoped HTTP clients cannot send a dependable page-close signal. */
   observeUnlabelledClient(client: string) {
     if (!/^xtea-auth:[0-9a-f]{64}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(client))
       return;
+    this.renewClientLease(client);
+  }
+  private renewClientLease(client: string) {
     this.assertRuntimeClient(client);
     const previous = this.unlabelledLeases.get(client);
     if (!previous && ![...this.sessions.keys()].some((key) => key.startsWith(client + ':'))) return;
@@ -1301,6 +1310,21 @@ export class ProjectStore {
     return this.withApplication(id, (db) => legacySessionHistory(db, false, offset), false, false);
   }
 
+  private readonly legacyBrowse = new LegacyHistoryBrowse();
+
+  legacyOperationalHistoryPage(id: string, owner: string, offset: number, cursor?: string) {
+    this.assertAcceptingWork();
+    this.get(id);
+    return this.legacyBrowse.page(id, owner, offset, cursor, () =>
+      this.withApplication(
+        id,
+        (db) => transaction(db, () => legacySessionHistory(db, false, 0, true), 'DEFERRED'),
+        false,
+        false,
+      ),
+    );
+  }
+
   managedLegacyOperationalHistoryPage(id: string, migrate: boolean, offset: number) {
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100_000)
       throw new StorageError('旧履歴のページ位置が不正です。', 422);
@@ -1533,6 +1557,7 @@ export class ProjectStore {
     this.assertRuntimeClient(client);
     // Authentication and tab namespaces isolate executions; neither is a
     // substitute for the trusted user adapter's attributes.
+    this.observeLocalClient(client);
     const authentication = /^xtea-auth:([0-9a-f]{64}):(.+)$/i.exec(client);
     if (
       client.toLowerCase().startsWith('xtea-auth:') &&
@@ -2703,6 +2728,7 @@ export class ProjectStore {
             );
           this.sessions.set(key, session);
           this.observeUnlabelledClient(owner);
+          this.observeLocalClient(owner);
           if (!reusable) this.logSession(id, session, 'ACT');
           return result;
         } catch (error) {
@@ -3183,15 +3209,16 @@ export class ProjectStore {
 
   private forceCloseLogin(project: string, session: RuntimeSession) {
     const login = this.sessionWorkspaces.lookup(session.id)?.login;
-    if (!login) return;
     let failed = false;
-    try {
-      login.prepareForcedClose(session);
-      failed = !!login.lifecycle.forceClose((evaluate) =>
-        this.runDirectActivity(project, session, '', 'login-end', evaluate),
-      )?.diagnostic;
-    } catch {
-      failed = true;
+    if (login) {
+      try {
+        login.prepareForcedClose(session);
+        failed = !!login.lifecycle.forceClose((evaluate) =>
+          this.runDirectActivity(project, session, '', 'login-end', evaluate),
+        )?.diagnostic;
+      } catch {
+        failed = true;
+      }
     }
     this.logSession(project, session, 'ERR', failed);
   }
@@ -3698,7 +3725,8 @@ export class ProjectStore {
         }
       }
     }
-    entry.execution.activity?.finish(entry.execution.state);
+    const firstSettlement = entry.finishedAt === undefined;
+    let outputWarning: string | undefined;
     entry.finishedAt = Date.now();
     const lifetime = (entry.outputSeconds ?? 600) * 1000;
     entry.outputExpiresAt = entry.finishedAt + lifetime;
@@ -3707,23 +3735,39 @@ export class ProjectStore {
       for (const item of entry.execution.state.outputs ?? []) {
         try {
           const result = entry.execution.output(item.id);
-          if (result.mime === 'application/pdf')
-            this.journal(entry.project).retainOutput(
-              owner,
-              {
-                run: executionId,
-                output: item.id,
-                name: result.name,
-                expiresAt: entry.outputExpiresAt,
-              },
-              result.bytes,
-            );
+          if (result.mime !== 'application/pdf') continue;
+          try {
+            const code = entry.execution.state.result?.RETURN_CODE;
+            if (firstSettlement && !entry.aggregateOwned && (code === '00' || code === '10'))
+              routeConfiguredOutput(
+                join(this.directory(entry.project), 'data.sqlite3'),
+                entry.active.document.attributes.OutputFolder,
+                executionId,
+                item.id,
+                result.name,
+                result.bytes,
+              );
+          } catch {
+            outputWarning =
+              '設定された出力フォルダに自動保存できませんでした。出力は個別にダウンロードしてください。';
+          }
+          this.journal(entry.project).retainOutput(
+            owner,
+            {
+              run: executionId,
+              output: item.id,
+              name: result.name,
+              expiresAt: entry.outputExpiresAt,
+            },
+            result.bytes,
+          );
         } catch {
           // Persistent recovery is supplementary; the original download is still live.
           if (entry.execution.activity) entry.execution.activity.failure = true;
         }
       }
     }
+    entry.execution.activity?.finish(entry.execution.state, outputWarning);
     if (lifetime < 600000 && entry.execution.state.outputs?.length) {
       setTimeout(() => {
         if (
@@ -4031,6 +4075,7 @@ export class ProjectStore {
     // Already-admitted HTTP bodies may finish parsing while shutdown drains.
     this.shuttingDown = true;
     clearInterval(this.operationalSweep);
+    this.legacyBrowse.clear();
     const serviceTurns = Promise.allSettled(this.serviceTurns);
     for (const lease of this.tabPages.values()) clearTimeout(lease.timer);
     this.tabPages.clear();
