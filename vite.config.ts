@@ -80,6 +80,8 @@ export default defineConfig({
         '@pdf-lib/upng',
         'pako',
         'tslib',
+        'parse5',
+        'entities',
       ],
     },
   },
