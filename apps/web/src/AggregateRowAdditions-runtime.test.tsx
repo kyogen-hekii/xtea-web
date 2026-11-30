@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useCallback, useState } from 'react';
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { AppAggregate, ExecutionState, ModelDocument } from '@xtea/model';
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
@@ -29,6 +29,78 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
   setRuntimeLifetime(undefined);
+});
+
+test('a waiting candidate child suppresses modal edits, Escape and function keys', async () => {
+  const f = rowAdditionFixture('ModalKeys');
+  f.edit.addRowList!.buttons.push({ action: 'EXIT', caption: '終了', number: '2', position: 1 });
+  const draft = { header: f.key, rows: [] };
+  const snapshot: AppAggregate = {
+    header: { key: f.key, revision: 'header', values: {} },
+    detailId: f.edit.details[0]!.id,
+    rows: [],
+    revision: 'a'.repeat(64),
+    definitionRevision: 1,
+    rowAddition: {
+      offerId: '11111111-1111-4111-8111-111111111111',
+      draft,
+      candidates: [],
+      child: { id: 'child', functionId: f.child.id, status: 'waiting', commits: 0, logs: [] },
+    },
+  };
+  const originalShow = HTMLDialogElement.prototype.showModal;
+  const originalClose = HTMLDialogElement.prototype.close;
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute('open', '');
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute('open');
+  };
+  const request = vi.fn(async () => ({ draft }));
+  try {
+    const component = (offered: AppAggregate) => (
+      <AggregateRowAdditions
+        id="project"
+        document={f.document}
+        fn={f.edit}
+        snapshot={offered}
+        headerKey={f.key}
+        draft={draft}
+        disabled={false}
+        onApply={() => {}}
+        onPending={() => {}}
+        retainedRequest={request}
+      />
+    );
+    const view = render(component(snapshot));
+    const modal = view.getByRole('dialog', { name: '行追加候補' });
+    const search = within(modal).getByLabelText('候補を検索');
+    expect(modal.getAttribute('aria-busy')).toBe('true');
+    expect(search.closest('fieldset')?.disabled).toBe(true);
+    expect(
+      within(modal)
+        .getByRole('button', { name: /^終了$/ })
+        .getAttribute('aria-keyshortcuts'),
+    ).toBe('F2');
+    fireEvent.keyDown(search, { key: 'F2' });
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(request).not.toHaveBeenCalled();
+    view.rerender(
+      component({ ...snapshot, rowAddition: { ...snapshot.rowAddition, child: undefined } }),
+    );
+    expect(search.closest('fieldset')?.disabled).toBe(false);
+    fireEvent.keyDown(search, { key: 'Escape' });
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'cancel', offerId: snapshot.rowAddition!.offerId }),
+      ),
+    );
+    view.unmount();
+  } finally {
+    cleanup();
+    HTMLDialogElement.prototype.showModal = originalShow;
+    HTMLDialogElement.prototype.close = originalClose;
+  }
 });
 
 test.each(['owner', 'new runtime'] as const)(

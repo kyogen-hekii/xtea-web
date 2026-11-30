@@ -65,6 +65,26 @@ function setup(prefix = 'Prompt', imported = false) {
   return { ...fixture, document, definition, store, db, id, rowsSql: rows, codesSql: codes };
 }
 
+test('record-based decimal candidates use numeric rather than TEXT order', () => {
+  const f = setup('DecimalChoices');
+  try {
+    // Exact decimal storage uses TEXT; exercise the typed ordering on that carrier.
+    const physical = quote(physicalTable(f.db, f.document.id, f.rows.id));
+    f.db.exec(`UPDATE ${physical} SET TERM=(CASE WHEN ID='1       ' THEN '10.00' ELSE '2.00' END)`);
+    const table = structuredClone(f.rows);
+    Object.assign(
+      table.fields.find(({ id }) => id === 'TERM')!,
+      { type: 'DECIMAL', scale: 2, size: 9 },
+    );
+    const fn = { ...f.list, filters: [f.list.filters[0]!] };
+    expect(
+      filterPromptLists(f.db, f.document, table, fn)['0']?.items.map(({ value }) => value),
+    ).toEqual(['2.00', '10.00']);
+  } finally {
+    f.db.close();
+  }
+});
+
 test.each([
   ['Renamed', false],
   ['DifferentShape', true],
@@ -203,6 +223,12 @@ test('empty optional and required candidates, aliases, precedence, types, NULLs 
     );
     lookup.fields.find(({ id }) => id === 'ID')!.virtual = true;
     expect(() => filterPromptLists(f.db, f.document, rows, list)).toThrow(/仮想SQL、D8.*names.ID/);
+    lookup.fields.find(({ id }) => id === 'ID')!.attributes.TypeOptions = 'VALUES(2;10)';
+    expect(filterPromptLists(f.db, f.document, rows, list)['0']).toMatchObject({
+      mode: 'required',
+      source: 'values',
+      items: [{ value: '2' }, { value: '10' }],
+    });
     expect(filterPromptLists(f.db, f.document, rows, { ...list, filters: [] })).toEqual({});
   } finally {
     f.db.close();

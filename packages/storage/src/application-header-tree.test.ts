@@ -6,6 +6,8 @@ import { expect, test } from 'vitest';
 import { executionReplySchema, type ExecutionState, type HeaderTreeAction } from '@xtea/model';
 import { headerTreeFixture } from '../../../tests/fixtures/header-tree';
 import { ProjectStore } from './index';
+import { openDatabase } from './sqlite';
+import { HeaderTree } from './application-header-tree';
 
 function dialog(state: ExecutionState) {
   expect(state.status, state.error).toBe('waiting');
@@ -13,6 +15,63 @@ function dialog(state: ExecutionState) {
   if (dialog?.kind !== 'header' || !dialog.tree?.root) throw Error('Expected the composition tree');
   return { ...dialog, root: dialog.tree.root };
 }
+
+test('XF300 matches timestamps across temporal spellings and uses native label literals', () => {
+  const f = headerTreeFixture('TemporalTree');
+  const start = '2028-08-20 09:00:00';
+  const end = '2028-08-21 09:00:00';
+  f.table.fields.find(({ id }) => id === 'TENANT')!.type = 'TIMESTAMP';
+  for (const id of ['UY', 'DY']) f.edge.fields.find((field) => field.id === id)!.type = 'TIMESTAMP';
+  // This case exercises the graph adapter itself, independent of detail shape.
+  f.document.functions = [f.edit, f.edgeEdit];
+  f.document.tables = [f.table, f.edge];
+  f.document.menus = [];
+  f.header.attributes.StructureRootText = "'O''Brien: ';TITLE";
+  const dir = mkdtempSync(join(tmpdir(), 'xtea-tree-time-'));
+  const store = new ProjectStore(dir);
+  try {
+    const id = store.create({ name: 'time' }).id;
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    for (const [TENANT, CODE, TITLE] of [
+      [start, 'A', '\tAlpha\r'],
+      [end, 'B', 'Beta'],
+    ])
+      store.writeApplicationRecord(id, f.edit.id, 'create', {
+        definitionRevision: 1,
+        values: { TENANT: TENANT!, CODE: CODE!, TITLE: TITLE! },
+      });
+    store.writeApplicationRecord(id, f.edgeEdit.id, 'create', {
+      definitionRevision: 1,
+      values: {
+        SEQ: '1',
+        UY: start + '.000000',
+        DY: end + '.000000',
+        UC: 'A',
+        DC: 'B',
+        NOTE: 'linked',
+      },
+    });
+    const db = openDatabase(join(dir, id, 'data.sqlite3'));
+    try {
+      const tree = new HeaderTree(f.document, f.header, f.table);
+      tree.reset(db, {}, { TENANT: start, CODE: 'A' });
+      expect(tree.view().root).toMatchObject({
+        label: 'OBrien: Alpha',
+        children: [{ label: 'Beta: linked' }],
+      });
+      const child = tree.view().root!.children![0]!;
+      expect(tree.selection(db, child.id).key?.CODE).toBe('B');
+      tree.markSelected(child.id);
+      expect(tree.change(db, 'headerTreeDirection', 'reverse')).toBe('');
+      expect(tree.view().root?.children?.[0]?.label).toBe('Alpha: linked');
+    } finally {
+      db.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 for (const nested of [false, true]) {
   test(`XF300 composition follows both directions and keeps path-local cycles (${nested ? 'script child' : 'direct'})`, async () => {
@@ -50,7 +109,9 @@ for (const nested of [false, true]) {
           {
             requestId: randomUUID(),
             definitionRevision: 1,
-            parameters: { TENANT: '2026', CODE: 'A' },
+            parameters: nested
+              ? { TENANT: '2026', CODE: 'A' }
+              : { TENANT: '2026', CODE: 'B', [f.table.id + '.CODE']: 'A' },
           },
           'owner',
         );

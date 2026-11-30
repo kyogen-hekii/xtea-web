@@ -1265,6 +1265,11 @@ test('RV-R31-01: portalled candidate search Enter belongs to the child; guarded 
   expect(replies).toBe(before + 1);
   await expect(child).toBeVisible();
   await expect(search).toBeFocused();
+  await pressKey(search, 'Shift+Enter');
+  expect(replies).toBe(before + 1);
+  await pressKey(search, 'Escape');
+  await expect(child).toHaveCount(0);
+  await expect(editor.getByRole('button', { name: '候補から行を追加', exact: true })).toBeFocused();
   await expect(title).toHaveValue('unsaved');
 });
 

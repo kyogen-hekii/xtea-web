@@ -90,7 +90,15 @@ test('00/10, exact ListSeparator or semicolon vectors and scalar broadcasting; m
       { 'D.K': 'lima', 'D.V': 'constant' },
       { 'D.K': 'tango', 'D.V': 'constant' },
     ]);
-  expect(externalAdditionRows(action, { RETURN_CODE: '01' }, 'Parent')).toEqual([]);
+  expect(externalAdditionRows(action, { RETURN_CODE: '01', K: 'ignored' }, 'Parent')).toEqual([]);
+  expect(externalAdditionRows(action, { RETURN_CODE: 0, K: 'ignored' }, 'Parent')).toEqual([]);
+  expect(
+    externalAdditionRows(
+      action,
+      { RETURN_CODE: '00', RETURN_TO: '', K: 'kept', V: { $xteaLong: '9223372036854775807' } },
+      'Parent',
+    ),
+  ).toEqual([{ 'D.K': 'kept', 'D.V': '9223372036854775807' }]);
   for (const result of [
     { K: null, V: 'a' },
     { K: 'x;y', V: '1;2;3' },
@@ -119,8 +127,10 @@ test('CALL_TO_ADD keeps exact Long and zero, omits empty defaults, diagnoses nul
       'Parent',
     ),
   ).toEqual([]);
-  for (const RETURN_CODE of [0, 10, { $xteaLong: '10' }, null])
+  for (const RETURN_CODE of [0, 10, { $xteaLong: '10' }])
     expect(externalAdditionRows(action, { RETURN_CODE }, 'Parent')).toEqual([]);
+  for (const returned of [{ RETURN_CODE: null }, {}])
+    expect(() => externalAdditionRows(action, returned, 'Parent')).toThrow('RETURN_CODE');
   expect(() =>
     externalAdditionRows(action, { RETURN_CODE: '00', K: 0, V: '', E: null }, 'Parent'),
   ).toThrow('返信項目');

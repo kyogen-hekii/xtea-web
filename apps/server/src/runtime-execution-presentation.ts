@@ -10,6 +10,7 @@ import {
   type AggregateWrite,
   type AppPage,
   type AppAggregate,
+  type HeaderTreeNode,
   type AggregateAdditionState,
   type ExecutionState,
   type ModelDocument,
@@ -666,6 +667,15 @@ function runtimeProjection(
           break;
         }
         case 'header': {
+          const treeNode: z.ZodType<HeaderTreeNode> = z.lazy(() =>
+            z.object({
+              id: str,
+              label: text,
+              status: z.enum(['available', 'missing', 'cycle']),
+              icon: str.transform(() => 'offered').optional(),
+              children: z.array(treeNode).optional(),
+            }),
+          );
           const rowTable = fn?.details.find((item) => item.id === raw.tab)?.table ?? detail;
           projected = z
             .object({
@@ -677,6 +687,13 @@ function runtimeProjection(
               tab: str,
               rowMode: z.enum(['none', 'return', 'call']),
               checkedKeys: z.array(str),
+              tree: z
+                .object({
+                  direction: z.enum(['forward', 'reverse']),
+                  selected: str.optional(),
+                  root: treeNode.optional(),
+                })
+                .optional(),
               query: query(rowTable),
               page: page(rowTable).optional(),
               buttons: z.array(button),
@@ -761,6 +778,7 @@ function runtimeProjection(
             headerOffer: record(table).optional(),
             detailOffers: z.array(record(rowTable)).optional(),
             previews: dynamicRecord(record(rowTable)).optional(),
+            candidateSearch: text.optional(),
             filterDraft: values(candidateTable).optional(),
             returnTo: str.optional(),
             child: z

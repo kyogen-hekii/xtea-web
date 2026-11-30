@@ -465,6 +465,24 @@ test('XF100 evaluated plain text uses native trim and UTF-16 prefix while physic
   }
 });
 
+test('XF100 prompt text vectors retain exact evaluated case and SQL OR grouping', () => {
+  const f = setup('PromptVectors', (f) => {
+    f.list.filters = [
+      f.filter('LABEL', 'label', 'EQ,PROMPT_CALL(Child)'),
+      f.filter('project.TITLE', 'title', 'EQ,PROMPT_CALL(Child)'),
+      f.filter('SEQ', 'sequence', 'EQ,PROMPT_CALL(Child)'),
+    ];
+  });
+  try {
+    expect(f.seqs({ 0: 'Alpha;Beta', 1: ';Alpha Plan;other plan;' })).toEqual(['1', '2']);
+    expect(f.seqs({ 0: 'Alpha;Beta', 1: 'alpha plan;Other Plan' })).toEqual(['1', '2']);
+    expect(f.seqs({ 0: "''" })).toEqual([]);
+    expect(() => f.seqs({ 2: '1;2' })).toThrow('複数値');
+  } finally {
+    f.db.close();
+  }
+});
+
 describe.each(['XF100', 'XF110'] as const)('%s additional filter contract', (type) => {
   test('evaluated text equality folds case and treats initialized NULL as quoted empty', () => {
     const f = setup('TEXTS', (f) => {

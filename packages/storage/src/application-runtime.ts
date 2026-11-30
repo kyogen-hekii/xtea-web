@@ -3277,6 +3277,9 @@ export class RecordInvocation {
     if (!field || !control?.selectable || !control.enabled)
       fail('この項目から候補を選択できません: ' + source);
     if (action === 'prompt') {
+      const resolved = sourceField(document, table, source);
+      if (!resolved || recordInput(resolved.field, field).kind !== 'prompt')
+        fail('この項目からプロンプトを呼び出せません: ' + source);
       const call = promptCall(field.options);
       if (!call) fail('項目のプロンプト定義がありません: ' + source);
       const target = recordPromptFunction(document, call);
@@ -4865,7 +4868,17 @@ export class HeaderInvocation {
   private loadTreeOffers() {
     if (!this.tree) return;
     const parameters = this.rules.parameterMap();
-    this.rules.listReadView(this.db, (db) => this.tree!.reset(db, parameters, !!this.header));
+    const header = this.header;
+    const { fn, table } = this.ctx;
+    const key =
+      header &&
+      (Object.fromEntries(
+        headerKeyFields(fn, table).map(({ id }) => [
+          id,
+          Object.hasOwn(header.key, id) ? header.key[id] : header.values[table.id + '.' + id],
+        ]),
+      ) as RecordValues | undefined);
+    this.rules.listReadView(this.db, (db) => this.tree!.reset(db, parameters, key));
   }
 
   validateTreeAction(action: HeaderTreeAction, source: string | undefined) {
@@ -9772,7 +9785,15 @@ function* aggregateAdditionSourceSteps(
       );
     }),
   );
+  const offset = query.offset ?? 0;
+  const pageSize = 200;
   page.total = page.records.length;
+  // Slice only after every mapped condition has run, including reference and
+  // virtual values. Each page is published as a new server-owned offer.
+  page.offset = offset;
+  page.limit = pageSize;
+  page.hasMore = offset + pageSize < page.total;
+  page.records = page.records.slice(offset, offset + pageSize);
   return page;
 }
 

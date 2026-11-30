@@ -221,10 +221,11 @@ export function compileQuery(
     validateFilterDefault(filter.options);
     const allowed =
       /^(?:EQ|NE|SCAN|GENERIC|GE|GT|LE|LT|REFLECT|IGNORE_IF_ZERO|PROMPT_LIST[012]?|(?:HORIZONTAL|VERTICAL)(?:\([+-]?\d+\))?|HIDDEN|NON_EDITABLE|NO_EDIT|NO_CAPTION|CAPTION\([^)]*\)|VALUE\([^)]*\)|WIDTH\(\d+\)|MARGIN\(\d+\))$/;
+    let prompt;
     try {
       // Validate exchange syntax here; target dispatch belongs to the retained caller.
       // Unsupported owning runtimes disable only the prompt, not direct filter searching.
-      promptCall(filter.options);
+      prompt = promptCall(filter.options);
     } catch (error) {
       fail(error instanceof Error ? error.message : String(error));
     }
@@ -314,13 +315,31 @@ export function compileQuery(
       }
     }
     const empty = ["''", '""', "'", '"', '’', '’’', '”', '””'].includes(value);
-    if (
+    const xf100Prompt = fn.type === 'XF100' && !!prompt && !list && fieldOption?.kind !== 'boolean';
+    const promptText = ['CHAR', 'VARCHAR', 'LONG VARCHAR', 'CLOB'].includes(source.field.type);
+    const vector = xf100Prompt && value.includes(';');
+    if (vector && (!promptText || (operand !== 'EQ' && operand !== 'NE')))
+      fail('複数値の候補呼出検索には文字型のEQ/NEを指定してください: ' + filter.source);
+    if (xf100Prompt && promptText && (operand === 'EQ' || operand === 'NE')) {
+      // XF100_PromptCall uses semicolon tokens; unlike ordinary entered text,
+      // its evaluated equality is exact-case and never interprets quote sentinels.
+      const terms = value.split(';').filter(Boolean);
+      if (!terms.length) fail('候補呼出の検索値を指定してください: ' + filter.source);
+      const op = operand === 'EQ' ? '=' : '!=';
+      predicate = (sql, afterRead) =>
+        '(' +
+        terms
+          .map(() => (afterRead ? `xtea_java_trim(${sql}) ${op} ?` : `${sql} ${op} ?`))
+          .join(' OR ') +
+        ')';
+      params = source.afterRead ? terms : terms.map((term) => bind(source.field, term));
+    } else if (
       fn.type === 'XF100' &&
       source.afterRead &&
       !temporal &&
       !fieldOption &&
       !list &&
-      !optionTokens(filter.options).some((option) => option.startsWith('PROMPT_')) &&
+      !tokens.some((option) => option.startsWith('PROMPT_')) &&
       ['CHAR', 'VARCHAR', 'LONG VARCHAR', 'CLOB'].includes(source.field.type) &&
       (operand === 'EQ' || operand === 'NE' || operand === 'SCAN' || operand === 'GENERIC')
     ) {

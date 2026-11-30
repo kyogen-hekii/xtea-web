@@ -186,7 +186,7 @@ export function ExecutionRecord({
                             item.source,
                         ),
                       );
-                    const prompt = item.options.includes('PROMPT_CALL(');
+                    const prompt = input.kind === 'prompt';
                     const value = Object.hasOwn(draft, item.source)
                       ? draft[item.source]
                       : dialog.values[item.source];

@@ -143,6 +143,51 @@ test('conditions, reference mapping, duplicates, forged/stale/replaced offers an
   ).toEqual([]);
 });
 
+test('candidate paging offers only the current window after parent and search filtering', async () => {
+  const { store, id, model, draft, add } = setup(false, ({ candidates }) => {
+    for (let i = 0; i < 200; i++)
+      candidates.push({
+        ...candidates[0],
+        CODE: `Q${String(i).padStart(3, '0')}`,
+        NAME: `候補${i + 10}`,
+      });
+  });
+  try {
+    const first = await add({ action: 'list', draft });
+    expect(first.page).toMatchObject({ offset: 0, limit: 200, total: 203, hasMore: true });
+    const next = await add({
+      action: 'list',
+      draft,
+      offerId: first.offerId,
+      query: { offset: 200, search: 'not applied during paging' },
+    });
+    expect(next.candidateSearch).toBe('');
+    await expect(
+      add({ action: 'list', offerId: first.offerId, draft, query: { offset: 0 } }),
+    ).rejects.toThrow(/読み直/);
+    expect(next.page).toMatchObject({ offset: 200, limit: 200, total: 203, hasMore: false });
+    expect(next.candidates).toHaveLength(3);
+    expect(
+      store.applicationAggregate(id, model.edit.id, model.key, 'owner', true).rowAddition?.offerId,
+    ).toBe(next.offerId);
+    await expect(
+      add({
+        action: 'select',
+        offerId: next.offerId,
+        selections: first.candidates!.slice(0, 1).map(({ key, revision }) => ({ key, revision })),
+      }),
+    ).rejects.toThrow(/再検索/);
+    const added = await add({
+      action: 'select',
+      offerId: next.offerId,
+      selections: next.candidates!.map(({ key, revision }) => ({ key, revision })),
+    });
+    expect(added.added).toHaveLength(3);
+  } finally {
+    await store.closeExecutions();
+  }
+});
+
 test('candidate controls and the active offer guard staging independently of HTTP or a browser', async () => {
   const { model, store, id, draft, add } = setup(false, ({ edit }) => {
     edit.buttons.push({
@@ -238,6 +283,21 @@ test('a retained candidate filter waits for its child and only exchanges GET on 
     input: draft,
   });
   expect(dialog().snapshot.rowAddition?.draft).toEqual(draft);
+  const forged = { ...draft, header: { ...draft.header, TITLE: 'replacement' } };
+  state = await request({ action: 'call', button: 0, draft: forged });
+  expect(dialog()).toMatchObject({ message: expect.stringContaining('候補を終了'), input: draft });
+  state = await request({
+    action: 'list',
+    draft: forged,
+    query: { search: '', offset: 0, direction: 'asc', filters: '{broken' },
+  });
+  expect(dialog().input).toMatchObject(draft);
+  expect(dialog().snapshot.rowAddition?.offerId).toBe(offer.offerId);
+  state = await prompt();
+  expect(state.pending?.dialog.kind).toBe('option');
+  state = store.executionState(id, state.id, 'owner');
+  state = await reply({ cancel: true });
+  expect(dialog().snapshot.rowAddition).toMatchObject({ offerId: offer.offerId, draft });
   for (const choice of [0, 1]) {
     state = await prompt();
     expect(state.pending?.dialog).toMatchObject({ kind: 'option', title: 'Candidate: 候補0' });

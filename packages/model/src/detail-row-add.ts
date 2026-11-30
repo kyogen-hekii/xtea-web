@@ -71,7 +71,8 @@ export type AggregateAdditionState = {
   /** Current reflected existing-row cells and staged-row previews, not write values. */
   detailOffers?: AppRecord[];
   previews?: Record<string, AppRecord>;
-  /** A server-mapped candidate filter draft, preserved across a scoped prompt child. */
+  /** Candidate search text and filter values last accepted by the owner. */
+  candidateSearch?: string;
   filterDraft?: RecordValues;
   /** A prompt's native returnTo closes its owning screen before GET mapping. */
   returnTo?: string;
@@ -122,8 +123,11 @@ export function externalAdditionRows(
   caller: string,
 ): RecordValues[] {
   const call = callToAdd(action);
-  if (returned.RETURN_TO != null && returned.RETURN_TO !== caller)
+  if (returned.RETURN_TO != null && returned.RETURN_TO !== '' && returned.RETURN_TO !== caller)
     throw new Error('行追加の戻り先が異なります。');
+  // XF310 dereferences RETURN_CODE before looking at the mapped fields. A
+  // missing/null status is a failed exchange, not a successful empty batch.
+  if (returned.RETURN_CODE == null) throw new Error('行追加の返信にRETURN_CODEがありません。');
   // Native compares the returned object to String codes, without numeric coercion.
   if (returned.RETURN_CODE !== '00' && returned.RETURN_CODE !== '10') return [];
   if (!call.get.length) return [];

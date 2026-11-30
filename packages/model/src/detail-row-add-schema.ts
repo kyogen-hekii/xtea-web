@@ -8,6 +8,8 @@ export const aggregateAdditionSchema = z.discriminatedUnion('action', [
       action: z.literal('list'),
       /** Final-slot definition index used to open a list; absent for Web fallbacks/re-search. */
       button: z.number().int().min(0).optional(),
+      /** Paging reuses the accepted search; this is not a request to change filters. */
+      offerId: z.uuid().optional(),
       draft: draftSchema,
       query: executeQuerySchema.default({ search: '', offset: 0, direction: 'asc' }),
     })

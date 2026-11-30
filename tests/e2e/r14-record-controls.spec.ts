@@ -373,6 +373,9 @@ test('Web layout editing and retained tab/control flow includes dependent choice
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const f = recordControlsFixture('BrowserControls');
+  f.form.fields.find((item) =>
+    item.options.includes('PROMPT_LIST'),
+  )!.options += `,PROMPT_CALL(${f.root.id})`;
   f.root.scripts[0]!.text += `var inspect=instance.createTableOperator('Select','${f.table.id}');inspect.addKeyValue('ID','A');inspect.next();
     ['YM','FY','MS','ZERO','RATE','TIME','PHONE','ZIP','NOTE','SEARCH','EXACT','CODE','UNKNOWN'].forEach(function(id){instance.returnMap.put('SAVED_'+id,inspect.getValueOf(id));});`;
   const { project } = await (
@@ -450,6 +453,9 @@ test('Web layout editing and retained tab/control flow includes dependent choice
   await expect(dialog.getByLabel('ルール管理値', { exact: true })).toBeDisabled();
   await expect(dialog.getByLabel('状態', { exact: true })).toHaveCSS('color', 'rgb(0, 0, 255)');
   await expect(dialog.getByLabel('候補コード', { exact: true })).toHaveCount(0);
+  await expect(
+    dialog.getByRole('button', { name: '参照候補を検索して選択', exact: true }),
+  ).toHaveCount(0);
   await dialog.getByLabel('参照候補', { exact: true }).selectOption({ label: '第二候補' });
   await expect(dialog.getByLabel('参照候補', { exact: true })).toHaveValue('2');
   await dialog.getByRole('tab', { name: '日付と数値', exact: true }).click();

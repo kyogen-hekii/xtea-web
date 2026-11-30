@@ -5,8 +5,11 @@ import { pressKey, reloadSettled, startAndSettle } from './support/settle';
 
 test('XF300 structure attributes save and apply; expansion, reverse and header selection keep their state', async ({
   page,
+  browser,
+  baseURL,
 }) => {
   const f = headerTreeFixture('BrowserParts');
+  f.document.menus = [{ id: 'TREE', name: '構成メニュー', functions: [f.root.id] }];
   f.header.attributes.StructureViewTitle = '';
   Object.assign(f.header.attributes, {
     StructureNodeDefaultIcon: 'node.png',
@@ -95,4 +98,53 @@ test('XF300 structure attributes save and apply; expansion, reverse and header s
   await tree.getByRole('button', { name: '部品A: AC', exact: true }).click();
   await expect(dialog.locator('.record-summary').getByText('部品A', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+
+  const password = 'scoped tree icon password';
+  expect(
+    (
+      await page.request.post(base + '/users', {
+        data: {
+          id: 'reader',
+          name: 'Reader',
+          employeeNumber: '',
+          email: '',
+          enabled: true,
+          validFrom: '2020-01-01T00:00:00.000Z',
+          validUntil: null,
+          menuGrant: 'TREE',
+          password,
+          confirmation: password,
+        },
+      })
+    ).status(),
+  ).toBe(201);
+  const context = await browser.newContext({
+    baseURL,
+    storageState: { cookies: [], origins: [] },
+    extraHTTPHeaders: { Origin: new URL(baseURL!).origin },
+  });
+  try {
+    expect(
+      (
+        await context.request.post('/api/auth/runtime/login', {
+          data: { project: project.id, id: 'reader', password },
+        })
+      ).status(),
+    ).toBe(200);
+    const reader = await context.newPage();
+    await reader.goto('/');
+    await startAndSettle(reader.getByRole('button', { name: new RegExp(f.root.id) }));
+    const scoped = reader.getByRole('navigation', { name: '構成ツリー', exact: true });
+    await expect(
+      scoped.getByRole('button', { name: '起点: 部品A', exact: true }).locator('img'),
+    ).toBeVisible();
+    await expect(scoped.getByText('アイコン利用不可', { exact: true }).first()).toBeVisible();
+    await scoped.getByRole('button', { name: '部品C: AC', exact: true }).click();
+    await expect(scoped.getByRole('button', { name: '部品C: AC', exact: true })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+  } finally {
+    await context.close();
+  }
 });

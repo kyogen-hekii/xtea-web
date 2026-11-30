@@ -7,7 +7,8 @@ import {
 } from '@xtea/model';
 import { trackedFetch } from './activity';
 import { readResponse } from './api';
-import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
+import { RuntimeRenderScopeContext, useRuntimeFetch } from './RuntimeRenderScope';
+import { assertRuntimeFetchActive } from './runtime-fetch';
 import { LiveStatus } from './components';
 
 type Navigation = (action: HeaderTreeAction, source: string) => void;
@@ -91,10 +92,11 @@ export function ExecutionHeaderTree({
     icons?.project === projectId && icons.folder === folder && icons.key === key
       ? icons.urls
       : undefined;
-  const renderIcon = (name: string | undefined) => {
-    if (!name) return null;
-    if (scope.role === 'runtime') return <small>アイコン表示未対応 </small>;
-    const url = currentIcons?.[name];
+  const renderIcon = (node: HeaderTreeNode) => {
+    if (!node.icon) return null;
+    if (scope.role === 'runtime')
+      return <ScopedTreeIcon project={projectId} run={scope.runId} node={node.id} />;
+    const url = currentIcons?.[node.icon];
     return url ? (
       <TreeIcon key={url} url={url} />
     ) : currentIcons ? (
@@ -153,13 +155,13 @@ export function ExecutionHeaderTree({
                 }
               }}
             >
-              {renderIcon(node.icon)}
+              {renderIcon(node)}
               {node.label}
             </button>
           </>
         ) : (
           <span>
-            {renderIcon(node.icon)}
+            {renderIcon(node)}
             {node.label} — {node.status === 'cycle' ? '循環' : '見出しなし'}
           </span>
         )}
@@ -209,6 +211,45 @@ export function ExecutionHeaderTree({
       </button>
       <ul style={{ paddingInlineStart: '1rem' }}>{renderNode(tree.root)}</ul>
     </nav>
+  );
+}
+
+function ScopedTreeIcon({ project, run, node }: { project: string; run?: string; node: string }) {
+  const fetcher = useRuntimeFetch();
+  const key = JSON.stringify([project, run, node]);
+  const [result, setResult] = useState<{ key: string; url?: string }>();
+  useEffect(() => {
+    const controller = new AbortController();
+    let url: string | undefined;
+    void (async () => {
+      if (!run) throw Error('実行画面がありません。');
+      const query = new URLSearchParams({ run, treeNode: node });
+      const response = await fetcher(
+        `/api/projects/${encodeURIComponent(project)}/execute/presentation/images/download?${query}`,
+        { signal: controller.signal },
+      );
+      const mime = response.headers.get('Content-Type') ?? '';
+      if (!response.ok || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(mime))
+        throw Error('アイコンを表示できません。');
+      const bytes = await response.arrayBuffer();
+      assertRuntimeFetchActive(fetcher);
+      if (!controller.signal.aborted) {
+        url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+        setResult({ key, url });
+      }
+    })().catch(() => {
+      if (!controller.signal.aborted) setResult({ key });
+    });
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [project, run, node, fetcher, key]);
+  if (result?.key !== key) return null;
+  return result.url ? (
+    <TreeIcon key={result.url} url={result.url} />
+  ) : (
+    <small>アイコン利用不可 </small>
   );
 }
 

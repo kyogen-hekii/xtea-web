@@ -61,6 +61,7 @@ import {
   type AppPage,
   type AggregateWrite,
   type AggregateAdditionInput,
+  type AggregateAdditionDraft,
   type AggregateDialog,
   type AggregateRemovalApprovalDialog,
   type RetainedAggregateRemovalReply,
@@ -2711,8 +2712,8 @@ export class BorrowedXf000Execution {
               draft = makeDraft(action.draft);
             } else {
               const operation = action.input;
-              // A candidate filter prompt owns only filter values, not parent edits.
-              if ('draft' in operation && !(operation.action === 'prompt' && operation.filter))
+              // Publish candidate draft changes only after the addition owner accepts them.
+              if (operation.action === 'prompt' && !operation.filter)
                 draft = makeDraft(operation.draft);
               aggregate.finishRowPreview();
               const state = await (async () => {
@@ -2734,6 +2735,7 @@ export class BorrowedXf000Execution {
                   }
                   case 'call': {
                     const call = addition.prepareCall(operation.button, operation.draft);
+                    draft = makeDraft(operation.draft);
                     const child = await this.#invoke(call.functionId, () => call.parameters, frame);
                     if (child.caughtScriptError)
                       throw new StorageError(child.caughtScriptError, 422);
@@ -11163,13 +11165,10 @@ export class ScriptExecution {
           }
           if (reply.action === 'aggregateAddition') {
             const operation = reply.aggregateAddition!;
-            if ('draft' in operation && !(operation.action === 'prompt' && operation.filter))
-              draft = {
-                ...frame.restore(),
-                key,
-                header: operation.draft.header,
-                rows: operation.draft.rows,
-              };
+            const acceptDraft = (input: AggregateAdditionDraft) => {
+              draft = { ...addition.frame.restore(), key, header: input.header, rows: input.rows };
+            };
+            if (operation.action === 'prompt' && !operation.filter) acceptDraft(operation.draft);
             let state;
             if (operation.action === 'list') state = await addition.list(operation);
             else if (operation.action === 'select') state = await addition.select(operation);
@@ -11190,6 +11189,7 @@ export class ScriptExecution {
               }
             } else if (operation.action === 'call') {
               const call = addition.prepareCall(operation.button, operation.draft);
+              acceptDraft(operation.draft);
               let child: Awaited<ReturnType<typeof this.invoke>>;
               try {
                 child = await this.invoke(call.functionId, call.parameters, depth + 1);

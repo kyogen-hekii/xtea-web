@@ -16,6 +16,8 @@ import {
 import { ProjectStore } from '@xtea/storage';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { assetImageFixture } from '../../../tests/fixtures/project-assets';
+import { headerTreeFixture } from '../../../tests/fixtures/header-tree';
+import { runtimeExecutionPresentation } from './runtime-execution-presentation';
 import { loginOwner } from '../../../tests/fixtures/owner-auth';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { createApp } from './app';
@@ -214,6 +216,52 @@ async function fixture(
   };
 }
 const tokenOf = (preview: string) => new URL(preview, origin).searchParams.get('token')!;
+
+test('XF300 projects node handles, resolves only live offered icons and denies inventory access', async () => {
+  const tree = headerTreeFixture('IconTree');
+  tree.header.attributes.StructureNodeDefaultIcon = 'one.png';
+  Object.assign(tree.header.attributes, {
+    StructureNodeIconsFieldID: 'CODE',
+    StructureNodeIconsFieldValues: "'B'",
+    StructureNodeIcons: 'disguised.png',
+  });
+  const h = await fixture('plain', 'images', undefined, (f) => {
+    f.document.tables.push(...tree.document.tables);
+    f.document.functions.push(...tree.document.functions);
+    f.document.menus[0]!.functions.push(tree.header.id);
+    f.fn = tree.header;
+  });
+  try {
+    for (const [fn, rows] of [
+      [tree.edit, tree.headers],
+      [tree.edgeEdit, tree.edges],
+    ] as const)
+      for (const values of rows)
+        h.store.writeApplicationRecord(h.id, fn.id, 'create', { definitionRevision: 1, values });
+    const state = await h.start({ TENANT: '2026', CODE: 'A' });
+    const presented = runtimeExecutionPresentation(state, h.f.document).pending?.dialog;
+    if (presented?.kind !== 'header' || !presented.tree?.root) throw Error('Missing tree offer');
+    const root = presented.tree.root;
+    const node = root.children!.find(({ label }) => label.endsWith('AB'))!;
+    expect(root).toMatchObject({ label: '起点: 部品A', icon: 'offered' });
+    expect(JSON.stringify(presented.tree)).not.toContain('one.png');
+    const download = (id: string) => h.service.treeIcon(h.alice, h.id, h.aliceClient, state.id, id);
+    expect(download(root.id).path).toBe('images/one.png');
+    expect(() => download(node.id)).toThrow(/見つかりません/);
+    expect(() => download('unused.png')).toThrow(/見つかりません/);
+    expect(() => h.service.images(h.alice, h.id, h.aliceClient, state.id)).toThrow(
+      /見つかりません/,
+    );
+    expect(() => h.service.treeIcon(h.bob, h.id, h.bobClient, state.id, root.id)).toThrow(
+      /見つかりません/,
+    );
+    await h.store.cancelExecution(h.id, state.id, h.aliceClient);
+    expect(() => download(root.id)).toThrow(/見つかりません/);
+  } finally {
+    await h.store.closeExecutions();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+});
 
 test('irrelevant and hidden definition fields cannot authorize an IMAGE screen', () => {
   const { document, fn } = definition('plain');

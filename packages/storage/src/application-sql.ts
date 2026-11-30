@@ -1,5 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import {
+  driverPromptTrim,
   sqlBinaryPlanRefusal,
   sqlPredicateComparable,
   sqlTypeBinary,
@@ -98,6 +99,9 @@ export function registerQueryFunctions(db: DatabaseSync) {
         return Number(text.toUpperCase() === folded);
     }
   });
+  db.function('xtea_java_trim', { deterministic: true }, (value) =>
+    driverPromptTrim(value === null ? '' : String(value)),
+  );
   db.function('xtea_filter_pattern', { deterministic: true }, (value, prefix) => {
     const text = String(value);
     const empty = ["''", '""', "'", '"', '’', '’’', '”', '””'].includes(text);

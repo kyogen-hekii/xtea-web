@@ -21,6 +21,41 @@ import { ProjectStore } from './index';
 import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
 
+test('XF100 100,000 source keys retain ordered windows and do not admit later inserts', async () => {
+  const definition = capacityDefinition(true);
+  const document = definition.documents[0]!;
+  const table = document.tables[0]!;
+  const fn = document.functions.find(({ type }) => type === 'XF100')!;
+  fn.attributes.OrderBy = 'ID(D)';
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-d13-volume-')));
+  const id = store.create({ name: 'volume windows' }).id;
+  store.saveApplication(id, 0, definition);
+  store.applyApplication(id, 1, document.id);
+  const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+  const name = quoteIdentifier(physicalTable(db, document.id, table.id));
+  try {
+    db.exec(`WITH RECURSIVE seed(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seed WHERE n<100000)
+      INSERT INTO ${name}(ID,TITLE,AMOUNT) SELECT n,'item','1.00' FROM seed`);
+    const first = store.applicationList(id, fn.id, {});
+    expect(first).toMatchObject({ total: 100000, hasMore: true, pagedRead: true });
+    expect(first.records.map(({ key }) => Number(key.ID))).toEqual(
+      Array.from({ length: 50 }, (_, i) => 100000 - i),
+    );
+    db.exec(`INSERT INTO ${name} (ID,TITLE,AMOUNT) VALUES (100001,'late','1.00')`);
+    const next = store.applicationList(id, fn.id, { more: true, offset: first.readCount });
+    expect(next.total).toBe(100000);
+    expect(next.records.map(({ key }) => Number(key.ID))).toEqual(
+      Array.from({ length: 50 }, (_, i) => 99950 - i),
+    );
+    expect(store.applicationList(id, fn.id, { refresh: randomUUID() }).records[0]?.key.ID).toBe(
+      '100001',
+    );
+  } finally {
+    db.close();
+    await store.closeExecutions();
+  }
+}, 20000);
+
 for (const type of ['XF100', 'XF110'])
   for (const imported of [false, true])
     for (const mode of ['plain', 'even', 'first'] as const)

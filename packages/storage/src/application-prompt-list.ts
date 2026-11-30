@@ -10,7 +10,12 @@ import {
   type PromptListMap,
 } from '@xtea/model';
 import { quoteIdentifier as quote } from './application-store';
-import { externalReferenceRows, referenceTable } from './application-reference-table';
+import {
+  assertRuntimeReadFields,
+  externalReferenceRows,
+  referenceTable,
+} from './application-reference-table';
+import { orderedExpression, registerQueryFunctions } from './application-sql';
 import { normalizeFieldValue } from './application-record-values';
 import { userVariantChoices } from './application-field-options';
 import { StorageError } from './errors';
@@ -54,10 +59,13 @@ export function filterPromptLists(
       }));
     } else {
       if (resolved.field.virtual)
-        fail('候補一覧の仮想項目（仮想SQL、D8）は未対応です: ' + filter.source);
+        fail(
+          '候補一覧の仮想項目（仮想SQL、D8）は未対応です。LIST1/2の固定候補にはKUBUNまたはVALUESを使用できます: ' +
+            filter.source,
+        );
       if (definition.mode !== 'assist' && (qualifier === table.id || !resolved.reference))
         fail('PROMPT_LIST1/2には参照項目、KUBUNまたはVALUESを指定してください: ' + filter.source);
-      const column = quote(resolved.field.id);
+      assertRuntimeReadFields(db, document, resolved.table, [resolved.field.id]);
       const external = externalReferenceRows(db, document, resolved.table, {
         fields: [resolved.field.id],
         order: [{ field: resolved.field.id }],
@@ -67,6 +75,8 @@ export function filterPromptLists(
       const rows =
         external?.map((row) => ({ value: row[resolved.field.id] })) ??
         (() => {
+          registerQueryFunctions(db);
+          const column = quote(resolved.field.id);
           const statement = db.prepare(
             'SELECT ' +
               (definition.mode === 'assist' ? 'DISTINCT ' : '') +
@@ -74,7 +84,7 @@ export function filterPromptLists(
               ' AS value FROM ' +
               referenceTable(db, document, resolved.table) +
               ' ORDER BY ' +
-              column +
+              orderedExpression(resolved.field, column) +
               ' LIMIT 1001',
           );
           statement.setReadBigInts(true);

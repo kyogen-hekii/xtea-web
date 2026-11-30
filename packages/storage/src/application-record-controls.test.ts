@@ -270,6 +270,7 @@ test('XF290 common prompt return preserves IMAGE identity/oldValue and selected 
 function reviewSetup(
   prefix: string,
   configure?: (f: ReturnType<typeof recordControlReviewFixture>) => void,
+  codes = ['A', 'B'],
 ) {
   const f = recordControlReviewFixture(prefix);
   configure?.(f);
@@ -278,8 +279,8 @@ function reviewSetup(
   store.saveApplication(id, 0, f.definition);
   store.applyApplication(id, 1, f.document.id);
   for (const [code, label, order] of [
-    ['A', '受付', '1'],
-    ['B', '完了', '2'],
+    [codes[0], '受付', '1'],
+    [codes[1], '完了', '2'],
   ])
     store.writeApplicationRecord(id, f.codeEdit.id, 'create', {
       definitionRevision: 1,
@@ -571,6 +572,62 @@ test('RV-07 virtual screen checks retain BOOLEAN empty false and native scalar t
     for (const id of ['VNATIVE', 'VBOOL']) expect(f.rows()[0]).not.toHaveProperty(id);
   } finally {
     f.db.close();
+  }
+});
+
+test('XF200 list precedence suppresses a prompt child even when options declare both', async () => {
+  const f = setup('ListPrecedence', (model) => {
+    const list = model.form.fields.find((item) => item.options.includes('PROMPT_LIST'))!;
+    list.options += `,PROMPT_CALL(${model.catalogList.id})`;
+  });
+  try {
+    const state = await f.start();
+    const lists = record(state).recordLists!;
+    const source = Object.keys(lists)[0]!;
+    expect(lists[source]).toBeDefined();
+    await expect(async () => f.reply(state, { action: 'prompt', source })).rejects.toThrow(
+      /プロンプト/,
+    );
+    expect(record(f.store.executionState(f.id, state.id, 'owner')).recordLists?.[source]).toEqual(
+      lists[source],
+    );
+  } finally {
+    await f.store.closeExecutions();
+  }
+});
+
+test('XF200 KUBUN reads exact BIGINT codes and applies a retained prompt reply', async () => {
+  const codes = ['9007199254740992', '9007199254740993'];
+  const f = reviewSetup(
+    'ExactCode',
+    (model) => {
+      const table = model.document.tables.find(
+        ({ id }) => id === model.document.attributes.UserVariantsTable,
+      )!;
+      Object.assign(
+        table.fields.find(({ id }) => id === 'KBUSERKUBUN')!,
+        { type: 'BIGINT', size: 19 },
+      );
+      Object.assign(model.seedValues, { KCODE: codes[0], OTHER_CODE: codes[0] });
+      model.child.scripts[0]!.text = model.child.scripts[0]!.text.replace(
+        'selected.setValue(',
+        'selected.setSize(20); selected.setValue(',
+      );
+    },
+    codes,
+  );
+  try {
+    let state = await f.start();
+    expect(record(state).choices[f.s + 'KCODE']?.items).toEqual([
+      { value: codes[0], label: '受付' },
+      { value: codes[1], label: '完了' },
+    ]);
+    state = await f.reply(state, { action: 'prompt', source: f.s + 'KCODE' });
+    state = await f.reply(state, { values: { '0': codes[1]! } });
+    expect(record(state).values[f.s + 'KCODE']).toBe(codes[1]);
+  } finally {
+    f.db.close();
+    await f.store.closeExecutions();
   }
 });
 

@@ -153,6 +153,53 @@ async function setup(
   await expect(page.getByLabel('見出し名', { exact: true })).toBeVisible();
   return { model, project, base };
 }
+test('XF310 candidates page after filtering and restore the active page', async ({ page }) => {
+  await setup(page, false, false, undefined, ({ candidates }) => {
+    for (let i = 0; i < 200; i++)
+      candidates.push({
+        ...candidates[0],
+        CODE: `Q${String(i).padStart(3, '0')}`,
+        NAME: `候補${i + 10}`,
+      });
+  });
+  await page.getByRole('button', { name: '候補から行を追加' }).click();
+  const dialog = page.getByRole('dialog', { name: '行追加候補' });
+  await expect(dialog.getByRole('checkbox')).toHaveCount(200);
+  await dialog.getByRole('button', { name: '次の候補ページ' }).click();
+  await expect(dialog.getByRole('checkbox')).toHaveCount(3);
+  await reloadSettled(page);
+  await expect(dialog.getByRole('checkbox')).toHaveCount(3);
+  await dialog.getByRole('checkbox').first().check();
+  await dialog.getByRole('button', { name: '選択した行を追加' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('region', { name: '明細行 1', exact: true })).toBeVisible();
+});
+
+test('owner XF310 candidate filter prompts restore the caller after cancelling a reloaded child', async ({
+  page,
+}) => {
+  await setup(page, false, false, undefined, ({ edit, source, child }) => {
+    const filter = edit.addRowList!.filters[0]!;
+    filter.options += `,PROMPT_CALL(${child.id}),PROMPT_CALL_TO_GET(VALUE),PROMPT_CALL_TO_GET_TO(${source.id}.NAME)`;
+    child.scripts[0]!.text = `var option=session.getOptionDialog();option.addOption('反映');
+      instance.returnMap.put('RETURN_CODE',option.request('候補条件の子処理')===0?'00':'01');
+      instance.returnMap.put('VALUE','候補2');`;
+  });
+  await page.getByRole('button', { name: '候補から行を追加' }).click();
+  const candidates = page.getByRole('dialog', { name: '行追加候補' });
+  const filter = candidates.getByLabel('検索条件 候補名条件', { exact: true });
+  await filter.fill('候補0');
+  await candidates.getByRole('button', { name: '候補名条件を検索して選択' }).click();
+  const child = page.getByRole('dialog', { name: '候補条件の子処理' });
+  await expect(child).toBeVisible();
+  await reloadSettled(page);
+  await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await expect(filter).toHaveValue('候補0');
+  await expect(candidates.getByRole('checkbox')).toHaveCount(3);
+  await candidates.getByRole('button', { name: '検索', exact: true }).click();
+  await expect(candidates.getByRole('checkbox')).toHaveCount(1);
+});
+
 const isReply = (response: Response, action: string) =>
   response.request().method() === 'POST' &&
   /\/runs\/[^/]+\/reply$/.test(response.url()) &&

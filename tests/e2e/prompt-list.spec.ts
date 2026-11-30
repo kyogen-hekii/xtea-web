@@ -689,6 +689,34 @@ test('XF300 tab filters keep independent prompt selections across tab switches a
   await expect(panel.getByRole('cell', { name: '2', exact: true })).toBeVisible();
 });
 
+test('record prompt choices follow exact numeric order instead of SQLite text order', async ({
+  page,
+}) => {
+  const f = promptListFixture('NumericChoices');
+  Object.assign(
+    f.lookup.fields.find(({ id }) => id === 'TITLE')!,
+    { type: 'DECIMAL', scale: 2 },
+  );
+  f.list.filters = [{ ...f.list.filters[3]!, options: 'PROMPT_LIST2' }];
+  const { base, project } = await install(page, f, false);
+  for (const [ID, TITLE] of [
+    ['11', '10.00'],
+    ['12', '2.00'],
+  ]) {
+    const response = await page.request.post(base + '/execute/NumericChoices_LookupEdit/records', {
+      headers: recordSeedHeaders(),
+      data: { definitionRevision: 1, values: { ID, TITLE } },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+  }
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: /候補の一覧.*NumericChoices_List/ }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
+  const control = page.getByRole('combobox', { name: '検索条件 参照名', exact: true });
+  await expect(control.locator('option')).toHaveText(['2.00', '10.00']);
+  await expect(control.locator('option:checked')).toHaveText('2.00');
+});
+
 test('empty required KUBUN is safe and disabled; optional blank remains available', async ({
   page,
 }) => {

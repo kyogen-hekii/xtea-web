@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import {
+  driverPromptTrim,
   functionFixedWhere,
   isLongTransfer,
+  temporalFilterValue,
   primaryKey,
   screenStructureLayout,
   unpadChar,
@@ -39,6 +41,8 @@ class TreeBranchLimit extends StorageError {}
 const textKey = (field: ModelField) => ['CHAR', 'VARCHAR', 'LONG VARCHAR'].includes(field.type);
 const integerKey = (field: ModelField) => /^(SMALLINT|INTEGER|BIGINT)$/.test(field.type);
 const decimalKey = (field: ModelField) => /^(DECIMAL|NUMERIC)$/.test(field.type);
+const timestampKey = (field: ModelField) => /^(DATETIME|TIMESTAMP)$/.test(field.type);
+const temporalKey = (field: ModelField) => /^(DATE|TIME)$/.test(field.type) || timestampKey(field);
 
 /** Each occurrence belongs to its own path, not a global set of visited records. */
 export class HeaderTree {
@@ -78,6 +82,7 @@ export class HeaderTree {
             (textKey(key) && textKey(field)) ||
             (integerKey(key) && integerKey(field)) ||
             (decimalKey(key) && decimalKey(field) && field.scale === key.scale) ||
+            (timestampKey(key) && timestampKey(field)) ||
             (field.type === key.type && !decimalKey(key))
           )
         )
@@ -109,10 +114,11 @@ export class HeaderTree {
     if (!layout.iconField || !values.length || values.length !== icons.length || icons.length > 64)
       fail('構成ツリーのアイコン項目・値・ファイル名を対応させてください（最大64件）。');
     const field = this.field(this.header, layout.iconField, this.headerFields);
-    if (!textKey(field) && !integerKey(field))
-      fail('構成ツリーのアイコン項目は文字型または整数型が必要です。');
+    const literal = textKey(field) || field.type === 'CLOB' || temporalKey(field);
+    if (!literal && !integerKey(field))
+      fail('構成ツリーのアイコン項目は文字型・日時型・整数型が必要です。');
     const key = (value: string) => {
-      if (textKey(field)) return value.trim();
+      if (literal) return driverPromptTrim(value);
       if (
         !/^[+-]?\d{1,10}$/.test(value) ||
         Number(value) < -2147483648 ||
@@ -137,11 +143,19 @@ export class HeaderTree {
   private keyPredicate(field: ModelField) {
     const sql = quote(field.id);
     if (textKey(field)) return `rtrim(${sql}) = ?`;
+    if (temporalKey(field)) return `xtea_filter_time(${sql}, '${field.type}') = ?`;
     return `${orderedExpression(field, sql)} = ${orderedExpression(field, '?')}`;
   }
 
   private keyValue(table: ModelTable, field: ModelField, value: string) {
     if (textKey(field)) return unpadChar(value);
+    if (temporalKey(field)) {
+      try {
+        return temporalFilterValue(field, value, 'EQ');
+      } catch {
+        return fail('構成キーの日時を確認してください: ' + field.id);
+      }
+    }
     if (integerKey(field)) {
       if (!/^[+-]?\d{1,20}$/.test(value)) fail('構成キーの整数を確認してください。');
       const integer = BigInt(value);
@@ -163,21 +177,23 @@ export class HeaderTree {
 
   private template(value: string | undefined, root: boolean) {
     const parts = tokens(value).map((token): ((header: Row, edge?: Row) => string) => {
-      if (/^'[^']*'$/.test(token)) return () => token.slice(1, -1);
+      // Native semicolon tokens containing quotation marks are literal text.
+      if (token.includes("'")) return () => token.replaceAll("'", '');
+      const label = (value: SQLOutputValue | undefined) => driverPromptTrim(wire(value) ?? '');
       const sections = token.split('.');
       if (root && sections.length === 1) {
         this.field(this.header, token, this.headerFields);
-        return (header) => wire(header[token])?.trim() ?? '';
+        return (header) => label(header[token]);
       }
       if (!root && sections.length === 2) {
         const [table, id] = sections as [string, string];
         if (table === this.header.id) {
           this.field(this.header, id, this.headerFields);
-          return (header) => wire(header[id])?.trim() ?? '';
+          return (header) => label(header[id]);
         }
         if (table === this.relation.id) {
           this.field(this.relation, id, this.edgeFields);
-          return (_, edge) => wire(edge?.[id])?.trim() ?? '';
+          return (_, edge) => label(edge?.[id]);
         }
       }
       return fail('構成ツリーのテキスト式を確認してください: ' + token);
@@ -299,16 +315,20 @@ export class HeaderTree {
     });
   }
 
-  reset(db: DatabaseSync, parameters: ScriptParameters, selected: boolean) {
-    const key: RecordValues = Object.fromEntries(
-      this.keys.map(({ id }) => {
-        const value = Object.hasOwn(parameters, id)
-          ? parameters[id]
-          : parameters[this.header.id + '.' + id];
-        return [id, value == null ? null : isLongTransfer(value) ? value.$xteaLong : String(value)];
-      }),
-    );
-    this.rebuild(db, key, this.direction, selected);
+  reset(db: DatabaseSync, parameters: ScriptParameters, selectedKey?: RecordValues) {
+    const key: RecordValues =
+      selectedKey ??
+      Object.fromEntries(
+        this.keys.map(({ id }) => {
+          const source = this.header.id + '.' + id;
+          const value = Object.hasOwn(parameters, source) ? parameters[source] : parameters[id];
+          return [
+            id,
+            value == null ? null : isLongTransfer(value) ? value.$xteaLong : String(value),
+          ];
+        }),
+      );
+    this.rebuild(db, key, this.direction, selectedKey !== undefined);
   }
 
   private rebuild(

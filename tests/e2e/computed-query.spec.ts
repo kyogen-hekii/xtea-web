@@ -11,6 +11,12 @@ test('XF100 source-row blocks use the physical order before computed selection',
   const fn = fixture.documents[0]!.functions.find((fn) => fn.id === id + '_COMPUTED')!;
   fn.attributes.InitialReadCount = '1';
   fn.attributes.OrderBy = id + '_TASK.SEQ(D)';
+  fn.filters.push({
+    source: id + '_TASK.LABEL',
+    caption: '候補ベクトル',
+    options: `EQ,PROMPT_CALL(${fn.id})`,
+    visible: true,
+  });
   const { project } = await (
     await page.request.post('/api/projects', { data: { name: 'Physical read blocks' } })
   ).json();
@@ -55,6 +61,12 @@ test('XF100 source-row blocks use the physical order before computed selection',
   await dialog.getByRole('button', { name: '続きを読む', exact: true }).click();
   await expect(dialog.getByRole('cell', { name: 'row 30', exact: true })).toBeVisible();
   await expect(dialog.getByRole('cell', { name: 'row 29', exact: true })).toHaveCount(0);
+  await dialog
+    .getByRole('textbox', { name: '検索条件 候補ベクトル', exact: true })
+    .fill('row 29;row 30');
+  await dialog.getByRole('button', { name: '検索', exact: true }).click();
+  await expect(dialog.getByRole('cell', { name: 'row 30', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('cell', { name: 'row 31', exact: true })).toHaveCount(0);
 });
 
 test('computed conditions filter the imported-style list and reset to the definition default', async ({

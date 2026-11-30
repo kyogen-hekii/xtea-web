@@ -117,8 +117,10 @@ export function AggregateRowAdditions({
   const [finishRetry, setFinishRetry] = useState(false);
   const [finishVerified, setFinishVerified] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
-  const [search, setSearch] = useState('');
-  const [filters, setFilters] = useState<RecordValues>({});
+  const [search, setSearch] = useState(() => snapshot?.rowAddition?.candidateSearch ?? '');
+  const [filters, setFilters] = useState<RecordValues>(
+    () => snapshot?.rowAddition?.filterDraft ?? {},
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const finishing = useRef(false);
@@ -136,7 +138,10 @@ export function AggregateRowAdditions({
   useEffect(() => {
     detached.observe(snapshot?.rowAddition?.child);
     setState(snapshot?.rowAddition ?? {});
-    if (snapshot?.rowAddition?.filterDraft) setFilters(snapshot.rowAddition.filterDraft);
+    if (snapshot?.rowAddition?.offerId) {
+      setSearch(snapshot.rowAddition.candidateSearch ?? '');
+      setFilters(snapshot.rowAddition.filterDraft ?? {});
+    }
     if (!snapshot?.rowAddition?.draft) setError('');
   }, [restoreIdentity, snapshot?.rowAddition]);
   useEffect(() => {
@@ -300,6 +305,10 @@ export function AggregateRowAdditions({
       setState(next);
       setDelivery(undefined);
       if (next.filterDraft) setFilters(next.filterDraft);
+      if (operation.action === 'list') {
+        setSelected([]);
+        setSearch(next.candidateSearch ?? '');
+      }
       if (
         next.added?.length ||
         (next.draft && !next.child && ['finish', 'prompt'].includes(operation.action))
@@ -310,7 +319,7 @@ export function AggregateRowAdditions({
       if (renderScope.role !== 'runtime' || retainedRequest || detached.isMounted()) {
         setError(errorMessage(cause));
         if (unresolved) setDelivery(unresolved);
-        else if (operation.action === 'cancel') setState({ draft: state.draft });
+        // A rejected/undelivered close does not release the server-owned offer.
       }
     } finally {
       requesting.current = false;
@@ -380,6 +389,17 @@ export function AggregateRowAdditions({
       if (renderScope.role !== 'runtime' || retainedRequest || detached.isMounted()) setBusy(false);
     }
   }
+  function searchPage(offset: number, paging = false) {
+    if (busy || delivery || state.child || !state.draft) return;
+    void send({
+      action: 'list',
+      draft: state.draft,
+      ...(paging ? { offerId: state.offerId } : {}),
+      query: paging
+        ? { search: '', offset, direction: 'asc' }
+        : { search, filters: JSON.stringify(filters), offset, direction: 'asc' },
+    });
+  }
   function retryDelivery(value: Delivery) {
     if (value.input.action === 'finish')
       void finish(state.child ? childOutcomeMessage(state.child) : undefined, value);
@@ -387,6 +407,11 @@ export function AggregateRowAdditions({
   }
   const list = fn.addRowList;
   const candidateControls = additionListControls(list?.buttons ?? []);
+  const candidateLocked = busy || !!delivery || !!state.child;
+  const canPrompt =
+    !!retainedRequest ||
+    renderScope.role === 'runtime' ||
+    !!(snapshot?.directWrite && snapshot.frameId);
   const table = document.tables.find((item) => item.id === list?.table);
   const columns = (list?.columns.filter(recordFieldVisible) ?? []).map((column) => {
     const resolved = table && sourceField(document, table, column.source);
@@ -532,8 +557,9 @@ export function AggregateRowAdditions({
           <div data-aggregate-row-add>
             <Modal
               title="行追加候補"
-              busy={busy || !!delivery}
+              busy={candidateLocked}
               buttonKeys={candidateControls.keys}
+              focusKey={fn.id + ':add-row-candidates'}
               onClose={() => void send({ action: 'cancel', offerId: state.offerId! })}
             >
               {error && <Notice>{error}</Notice>}
@@ -549,60 +575,50 @@ export function AggregateRowAdditions({
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (busy || delivery || state.child) return;
-                  setSelected([]);
-                  void send({
-                    action: 'list',
-                    draft: state.draft!,
-                    query: {
-                      search,
-                      filters: JSON.stringify(filters),
-                      offset: 0,
-                      direction: 'asc',
-                    },
-                  });
+                  searchPage(0);
                 }}
               >
-                {list && (
-                  <MetadataFilters
-                    id={id}
-                    document={document}
-                    table={document.tables.find((t) => t.id === list.table)!}
-                    fields={list.filters}
-                    values={filters}
-                    defaults={state.page?.filterDefaults}
-                    choices={state.page?.fieldChoices}
-                    promptLists={state.page?.filterPromptLists}
-                    promptsDisabled={
-                      (renderScope.role !== 'runtime' &&
-                        !(snapshot?.directWrite && snapshot.frameId)) ||
-                      busy ||
-                      !!state.child
-                    }
-                    onPrompt={
-                      renderScope.role === 'runtime' || (snapshot?.directWrite && snapshot.frameId)
-                        ? (source, values) => {
-                            void send({
-                              action: 'prompt',
-                              source,
-                              draft: state.draft!,
-                              filter: { offerId: state.offerId!, values },
-                            });
-                          }
-                        : undefined
-                    }
-                    onChange={setFilters}
-                  />
-                )}
-                <label>
-                  候補を検索
-                  <input
-                    aria-label="候補を検索"
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    disabled={busy}
-                  />
-                </label>
+                <fieldset
+                  disabled={candidateLocked}
+                  style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
+                >
+                  {list && (
+                    <MetadataFilters
+                      id={id}
+                      document={document}
+                      table={document.tables.find((t) => t.id === list.table)!}
+                      fields={list.filters}
+                      values={filters}
+                      defaults={state.page?.filterDefaults}
+                      choices={state.page?.fieldChoices}
+                      promptLists={state.page?.filterPromptLists}
+                      promptsDisabled={!canPrompt || candidateLocked}
+                      onPrompt={
+                        canPrompt
+                          ? (source, values) => {
+                              void send({
+                                action: 'prompt',
+                                source,
+                                draft: state.draft!,
+                                filter: { offerId: state.offerId!, values },
+                              });
+                            }
+                          : undefined
+                      }
+                      onChange={setFilters}
+                    />
+                  )}
+                  <label>
+                    候補を検索
+                    <input
+                      aria-label="候補を検索"
+                      data-modal-initial-focus
+                      data-modal-keep-focus
+                      value={search}
+                      onChange={(event) => setSearch(event.target.value)}
+                    />
+                  </label>
+                </fieldset>
                 <button
                   className="button secondary"
                   disabled={!!delivery || !!state.child}
@@ -614,9 +630,31 @@ export function AggregateRowAdditions({
               </form>
               <p role="status" aria-atomic="true">
                 {selected.length}行を選択・{state.candidates?.length ?? 0}
-                件の候補（一度に200行まで）
-                {!state.candidates?.length && '。条件に合う候補はありません。'}
+                件を表示（候補 全{state.page?.total ?? state.candidates?.length ?? 0}件）
+                {!state.candidates?.length && '。表示する候補はありません。'}
               </p>
+              {!!state.page && (state.page.hasMore || state.page.offset > 0) && (
+                <div className="aggregate-actions" aria-label="候補ページ">
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={busy || !!delivery || !!state.child || state.page.offset === 0}
+                    onClick={() =>
+                      searchPage(Math.max(0, state.page!.offset - state.page!.limit), true)
+                    }
+                  >
+                    前の候補ページ
+                  </button>
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={busy || !!delivery || !!state.child || !state.page.hasMore}
+                    onClick={() => searchPage(state.page!.offset + state.page!.limit, true)}
+                  >
+                    次の候補ページ
+                  </button>
+                </div>
+              )}
               {!!state.candidates?.length && (
                 <ScrollRegion className="aggregate-candidates" label="行追加候補をスクロール">
                   {state.candidates?.map((row) => {
@@ -682,7 +720,7 @@ export function AggregateRowAdditions({
                           .join(' ') || undefined
                       }
                       disabled={
-                        busy ||
+                        candidateLocked ||
                         !button.enabled ||
                         (button.action === 'ADD_SELECTED' &&
                           (!selected.length || selected.length > 200))

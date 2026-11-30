@@ -46,15 +46,17 @@ export function userVariantChoices(
       order: [{ field: 'SQLIST' }],
       limit: 1001,
     }) ??
-    db
-      .prepare(
+    (() => {
+      const statement = db.prepare(
         'SELECT KBUSERKUBUN,TXUSERKUBUN FROM ' +
           referenceTable(db, document, table) +
           ' WHERE ' +
           controlKeyEquals(table, 'IDUSERKUBUN') +
           ' ORDER BY SQLIST LIMIT 1001',
-      )
-      .all(id);
+      );
+      statement.setReadBigInts(true);
+      return statement.all(id);
+    })();
   if (rows.length > 1000) throw webLimitRefusal('区分の候補が1000件を超えています: ' + id, 422);
   const items = rows.map((row) => {
     if (!preserveDuplicates && (row.KBUSERKUBUN == null || row.TXUSERKUBUN == null))
@@ -105,8 +107,8 @@ export function userVariantDescription(
       ],
       limit: 2,
     }) ??
-    db
-      .prepare(
+    (() => {
+      const statement = db.prepare(
         'SELECT TXUSERKUBUN FROM ' +
           referenceTable(db, document, table) +
           ' WHERE ' +
@@ -114,8 +116,10 @@ export function userVariantDescription(
           ' AND ' +
           controlKeyEquals(table, 'KBUSERKUBUN') +
           ' LIMIT 2',
-      )
-      .all(String(id), String(value));
+      );
+      statement.setReadBigInts(true);
+      return statement.all(String(id), String(value));
+    })();
   if (rows.length > 1)
     throw terminalHostError(
       new StorageError('Webでは順序未指定の重複区分選択は未対応です: ' + String(id), 422),

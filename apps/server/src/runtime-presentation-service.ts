@@ -1435,7 +1435,7 @@ export class RuntimePresentationService {
 
   /** A run ID is only a selector. Authority comes from the current authenticated
    * principal, exact project/tab/run and the actual live top frame. */
-  private imageScope(principal: AuthPrincipal, project: string, client: string, runId: string) {
+  private liveAssetFrame(principal: AuthPrincipal, project: string, client: string, runId: string) {
     if (!runId || !client.startsWith(`xtea-auth:${principal.sessionKey}:`)) throw missing();
     const scope =
       principal.role === 'runtime'
@@ -1469,8 +1469,7 @@ export class RuntimePresentationService {
     if (
       !['running', 'waiting'].includes(state.status) ||
       functions.length !== 1 ||
-      (dialog && 'functionId' in dialog && dialog.functionId !== frame.functionId) ||
-      !hasImageScreen(applied.document, functions[0]!, dialog)
+      (dialog && 'functionId' in dialog && dialog.functionId !== frame.functionId)
     )
       throw missing();
     return {
@@ -1481,7 +1480,61 @@ export class RuntimePresentationService {
       frameId: frame.frameId,
       functionId: frame.functionId,
       runId,
+      fn: functions[0]!,
+      dialog,
+      stepId: state.pending?.stepId,
     };
+  }
+
+  private imageScope(principal: AuthPrincipal, project: string, client: string, runId: string) {
+    const scope = this.liveAssetFrame(principal, project, client, runId);
+    if (!hasImageScreen(scope.document, scope.fn, scope.dialog)) throw missing();
+    return scope;
+  }
+
+  /** No inventory or path input: the currently offered XF300 node is the selector. */
+  treeIcon(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    runId: string,
+    nodeId: string,
+  ) {
+    const offered = () => {
+      const scope = this.liveAssetFrame(principal, project, client, runId);
+      if (!scope.stepId || scope.fn.type !== 'XF300' || scope.dialog?.kind !== 'header')
+        throw missing();
+      const root = scope.dialog.tree?.root;
+      const nodes = root ? [root] : [];
+      for (let node; (node = nodes.pop());) {
+        if (node.id === nodeId && node.icon) return { scope, reference: node.icon };
+        for (const child of node.children ?? []) nodes.push(child);
+      }
+      throw missing();
+    };
+    const { scope, reference } = offered();
+    const folder = scope.document.attributes.ImageFileFolder ?? '';
+    const candidates = this.store.runtimeImageAssets(project, folder).map(({ asset }) => asset);
+    const resolved = resolveAsset(reference, candidates, folder);
+    const asset =
+      resolved.status === 'resolved' && candidates.find(({ path }) => path === resolved.path);
+    if (
+      !asset ||
+      !raster.has(asset.mime) ||
+      !shareableAsset(asset, definitionSecrets(scope.document))
+    )
+      throw missing();
+    const after = offered();
+    if (
+      scope.frameId !== after.scope.frameId ||
+      scope.stepId !== after.scope.stepId ||
+      scope.definitionTag !== after.scope.definitionTag ||
+      scope.revision !== after.scope.revision ||
+      scope.grant !== after.scope.grant ||
+      reference !== after.reference
+    )
+      throw missing();
+    return asset;
   }
 
   private imageAssets(principal: AuthPrincipal, project: string, client: string, runId: string) {
@@ -1720,13 +1773,18 @@ export function runtimePresentationRoutes(service: RuntimePresentationService) {
       ),
     )
     .get('/api/projects/:id/execute/presentation/images/download', (c) => {
-      const asset = service.imageFile(
+      const selector = c.req.query('treeNode');
+      const args = [
         c.get('principal'),
         c.req.param('id'),
         c.get('runtimeClient'),
         c.req.query('run') ?? '',
-        c.req.query('token') ?? '',
-      );
+      ] as const;
+      const asset =
+        selector === undefined
+          ? service.imageFile(...args, c.req.query('token') ?? '')
+          : service.treeIcon(...args, selector);
+      if (selector !== undefined) c.header('Cache-Control', 'no-store');
       // Older migrated image-category entries can have unsupported active MIME
       // types. Keep them selectable/downloadable, but never render them here.
       c.header('Content-Type', raster.has(asset.mime) ? asset.mime : 'application/octet-stream');

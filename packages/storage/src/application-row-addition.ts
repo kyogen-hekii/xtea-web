@@ -171,16 +171,25 @@ export class AggregateRowAddition {
           throw new StorageError('ADD_SELECTED ボタンは無効です。', 422);
       }
     }
+    if (input.offerId !== undefined) {
+      if (input.offerId !== this.value.offerId || !this.value.page)
+        throw new StorageError('行追加候補を読み直してください。', 409);
+      this.assertCandidateDraft(input.draft);
+    }
+    const query =
+      input.offerId === undefined ? input.query : { ...this.query, offset: input.query.offset };
     validateAggregateAdditionDraft(this.frame, input.draft);
     const page = await this.preview(() =>
-      aggregateAdditionSourceAsync(this.frame, list, input.draft, input.query),
+      aggregateAdditionSourceAsync(this.frame, list, input.draft, query),
     );
-    this.query = structuredClone(input.query);
+    this.query = structuredClone(query);
     this.value = {
       draft: structuredClone(input.draft),
       offerId: randomUUID(),
       candidates: page.records,
       page,
+      candidateSearch: query.search,
+      filterDraft: { ...page.filterDefaults, ...JSON.parse(query.filters ?? '{}') } as RecordValues,
     };
     return this.state();
   }
@@ -451,6 +460,7 @@ export class AggregateRowAddition {
   }
   prepareCall(button: number, draft: AggregateAdditionDraft) {
     this.idle();
+    if (this.value.offerId) throw new StorageError('行追加候補を終了してください。', 409);
     this.promptCompletion = undefined;
     if (this.call && !this.call.consumed)
       throw new StorageError('前の行追加の返信を確認してください。', 409);
