@@ -8,6 +8,7 @@ import type { QuickJSAsyncContext, QuickJSHandle } from 'quickjs-emscripten';
 import { mapTransferEnvironment, type MapTransfer } from './application-map-transfer';
 import { exactLongJsonEnvironment } from './application-json-environment';
 import { guestExtractionBootstrap } from './application-offer-projection';
+import { javaImportsEnvironment } from './application-java-imports';
 
 /** Host-owned edits to the new return Map, relative to its shallow argument copy. */
 /** QuickJS Asyncify exposes async eval, but not async callFunction. Transfer
@@ -595,6 +596,7 @@ export function scriptHostEnvironment(
     };
     const __stringify = value => __nativeStringify(value,__encodeLong);
     const __transportRefusal = __refuseGuestTransport;
+    ${javaImportsEnvironment}
     const __jsonCompatibilityRefusal = __transportRefusal;
     ${exactLongJsonEnvironment()}
     const __approvedStringify=globalThis.JSON.stringify;
@@ -1023,7 +1025,8 @@ export function scriptHostEnvironment(
         : `instance.getSession = () => session;
     Object.defineProperty(instance,'session',{get:()=>session});`
     }
-    ${borrowedXf000 ? "session.commit=()=>__xteaControl('commit'); session.rollback=()=>__xteaControl('rollback');" : ''}
+    ${functionType === 'XF000' ? "session.commit=()=>__xteaControl('commit'); session.rollback=()=>__xteaControl('rollback');" : ''}
+    session.encodeByteArrayToBase64String = value => __isNativeByteArray(value) ? __bytesToWire(value) : '';
     for (const name of ${JSON.stringify(methods)}) {
       // Request state stays in this VM, not in a process-global handle registry.
       // The host receives only validated values when execute performs the effect.
@@ -1047,6 +1050,7 @@ export function scriptHostEnvironment(
         if (name==='formatDate' && args[0]===undefined) args[0]='';
         if (name==='setFilterValue') args=[String(args[0]),String(args[1]),args[2]==null ? null : String(args[2])];
         const value = __adapterBridge(__session,()=>__stringify({name,args}),__parse);
+        if (name==='decodeBase64StringToByteArray') return __bytesFromWire(value);
         return name==='getFilterValueMap' ? new ScriptMap(value) : value;
       };
     }

@@ -215,6 +215,7 @@ import {
   type ExecutionFrameObserver,
   type TimerExecutionLimits,
 } from './application-execution';
+import { assertExternalScriptFunction } from './application-external-script';
 export type { ExecutionFrame, ExecutionFrameObserver } from './application-execution';
 
 type ObserveIndependentReceipt = (receipt: WorkspaceIndependentReceipt) => void;
@@ -2543,12 +2544,23 @@ export class ProjectStore {
       parameters: ScriptParameters;
     },
     client: string = this.localClient,
+    externalScript = false,
   ): Promise<ExecutionState> {
     this.assertAcceptingWork();
     this.assertRuntimeClient(client);
     this.get(id);
     const authorize = this.executionAuthorization(id, client);
-    const fingerprint = JSON.stringify([functionId, input.definitionRevision, input.parameters]);
+    if (externalScript) {
+      if (authorize) throw new StorageError('機能がありません。', 404);
+      this.assertNotLoggingOut(client);
+      this.assertSessionNotEnding(id, client);
+    }
+    const fingerprint = JSON.stringify([
+      functionId,
+      input.definitionRevision,
+      input.parameters,
+      externalScript,
+    ]);
     for (const [key, entry] of this.executions) {
       if (entry.finishedAt && Date.now() - entry.finishedAt > 600000) this.expireExecution(key);
       else if (
@@ -2595,6 +2607,8 @@ export class ProjectStore {
       )
     )
       throw new StorageError('この経路で起動できる機能がありません。', 422);
+    if (externalScript)
+      assertExternalScriptFunction(active.document.functions.find((fn) => fn.id === functionId)!);
     const sessionKey = client + ':' + id;
     const session = structuredClone(this.sessions.get(sessionKey)!);
     if (this.#workspaceEnabled) {
@@ -2622,6 +2636,7 @@ export class ProjectStore {
       const authorizeWorkspace = () => {
         this.assertAcceptingWork();
         this.assertRuntimeClient(client);
+        if (externalScript) this.assertNotLoggingOut(client);
         authorize?.();
         if (
           this.sessions.get(sessionKey)?.id !== session.id ||
@@ -2671,6 +2686,7 @@ export class ProjectStore {
           hostActor: `${session.principalRole ?? 'local'}:${session.user?.ID ?? session.id}`,
           reports: true,
           publicRaw: true,
+          externalScript,
           consoleClock: {
             now: this.timerClock,
             timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -2841,6 +2857,9 @@ export class ProjectStore {
               leave: (frame) => observer?.leave(frame),
             }
           : undefined,
+        undefined,
+        undefined,
+        externalScript,
       );
       observer = this.executionFrameObserver(
         { project: id, client, executionId: execution.state.id, rootFunctionId: functionId },

@@ -67,6 +67,16 @@ export const startExecutionSchema = z
     parameters: scriptParametersSchema.default({}),
   })
   .strict();
+/** Authenticated non-interactive XF000 request. Execution mode is host-selected. */
+export const externalScriptRequestSchema = z
+  .object({
+    FUNCTION: z.string().min(1).max(128),
+    requestId: z.uuid(),
+    definitionRevision: z.number().int().positive(),
+    parameters: scriptParametersSchema.default({}),
+  })
+  .strict();
+
 export const inputPrompterSchema = z
   .object({
     functionId: z.string().min(1).max(128),

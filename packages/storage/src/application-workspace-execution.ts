@@ -293,6 +293,7 @@ export class WorkspaceExecution {
       | 'sessionNumbers'
       | 'nativeFunctionCloseObserver'
       | 'generatedListReadGuard'
+      | 'externalScript'
     > & { hostActor?: string },
 
     functionId: string,

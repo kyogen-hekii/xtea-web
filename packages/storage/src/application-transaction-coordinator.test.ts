@@ -990,6 +990,34 @@ test('independent operators read committed data, return one DML receipt and part
   expect(port.receipts).toHaveLength(2);
 });
 
+test('non-interactive checkpoint discards a conflicting tail instead of parking for retry', () => {
+  const { tx, port, identity } = fixture();
+  const root = seed(tx);
+  tx.manual(root, (view) => view.run(put('P', 'pending')));
+  const { owner: child } = kind(tx.borrow('child', root), 'owned');
+  tx.manual(child, (view) => view.run(put('child-row')));
+  kind(tx.independent(child, 'competitor', put('P', 'durable')), 'executed');
+  const conflict = kind(tx.checkpoint(child, 'external', explicit, true), 'terminal');
+  expect(conflict.fault).toMatchObject({
+    kind: 'failed',
+    cause: expect.objectContaining({ message: expect.stringContaining('競合') }),
+  });
+  expect(conflict.receipt).toBeUndefined();
+  expect(tx.checkpoint(child, 'external', explicit, true)).toBe(conflict);
+  const next = kind(tx.borrow('next', undefined), 'owned').owner;
+  const durable = data(
+    [['P', 'durable', 4]],
+    [
+      [1, 'P', null, 'P'],
+      [4, 'P', 'P', 'durable'],
+    ],
+  );
+  expect(manual(tx, next)).toEqual(durable);
+  expect(port.committed()).toEqual(durable);
+  expect(port.pending(identity)).toEqual(durable);
+  expect(port.receipts).toHaveLength(2);
+});
+
 test('independent zero-row DML gets a receipt; reads and refusals do not', () => {
   const { port, tx, identity } = fixture();
   const owner = seed(tx);

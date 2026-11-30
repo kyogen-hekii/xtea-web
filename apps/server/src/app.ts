@@ -32,6 +32,7 @@ import {
   type ModelFunction,
   aggregateAdditionSchema,
   startExecutionSchema,
+  externalScriptRequestSchema,
   executionQuerySchema,
   excelOutputSchema,
   executionReplySchema,
@@ -1528,6 +1529,37 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
             c.req.valid('json'),
             c.get('runtimeClient'),
           ),
+        );
+      },
+    )
+    .post(
+      '/api/projects/:id/execute/external',
+      jsonBody(externalScriptRequestSchema),
+      async (c) => {
+        // This is an authenticated owner integration, not a new public grant or
+        // an alias of the runtime function routes.
+        if (c.get('principal').role !== 'owner') throw new StorageError('機能がありません。', 404);
+        const { FUNCTION, ...input } = c.req.valid('json');
+        const project = c.req.param('id');
+        // Keep this request lane separate from a browser's pending Session image.
+        // The authenticated prefix is unchanged so logout still drains both lanes.
+        const client = c.get('runtimeClient') + ':external';
+        const result = await store.startExecution(project, FUNCTION, input, client, true);
+        if (result.status === 'completed')
+          return c.json({
+            // Do not echo the entire Map: XF000 starts with a copy of its input.
+            RESULT: result.result?.RESULT ?? null,
+            RETURN_CODE: result.result?.RETURN_CODE,
+            commits: result.commits,
+            diagnostics: result.errorDiagnostics,
+          });
+        if (result.status === 'waiting' || result.status === 'running') {
+          await store.cancelExecution(project, result.id, client);
+          throw new StorageError('外部実行は対話状態を返せません。', 422);
+        }
+        return c.json(
+          { error: result.error ?? '外部実行を終了しました。', commits: result.commits },
+          422,
         );
       },
     )

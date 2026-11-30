@@ -3,6 +3,59 @@ import { executionFixture, selectionExecutionFixture } from '../fixtures/executi
 import { reloadSettled, settled } from './support/settle';
 import { readRecords } from './support/read-records';
 
+test('ScriptLauncher resumes Java-imported Map arguments; the same definition refuses an external dialog', async ({
+  page,
+}) => {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: '外部実行と画面実行' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  const f = executionFixture('BrowserScriptInterop');
+  f.root.scripts[0]!.text = `
+    var input;
+    with (new JavaImporter(java.util)) { input=new HashMap(); }
+    input.put('label',session.getTableName('${f.table.id}'));
+    var child=session.executeFunction('${f.child.id}',input);
+    instance.returnMap.put('RETURN_MESSAGE',child.get('message'));
+  `;
+  f.child.scripts[0]!.text = `
+    var label=instance.parmMap.get('label');
+    with (new JavaImporter(javax.swing)) {
+      JOptionPane.showMessageDialog(null,'確認してください','Java Map の子処理');
+    }
+    instance.returnMap.put('message','完了: '+label);
+  `;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  const external = await page.request.post(base + '/execute/external', {
+    data: { FUNCTION: f.root.id, definitionRevision: 1, requestId: crypto.randomUUID() },
+  });
+  expect(external.status()).toBe(422);
+  expect(await external.json()).toMatchObject({
+    error: expect.stringContaining('対話'),
+    commits: 0,
+  });
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Java Map の子処理' });
+  await expect(dialog).toBeVisible();
+  await reloadSettled(page);
+  await dialog.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(page.getByText('完了: 記録', { exact: true }).first()).toBeVisible();
+});
+
 test('launcher resumes nested dialogs after reload, keeps invalid input and commits an Evaluator update once', async ({
   page,
 }) => {

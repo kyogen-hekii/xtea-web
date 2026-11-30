@@ -20,6 +20,7 @@ import { userVariantDescription } from './application-field-options';
 import { formatCivilDate } from './application-date-format';
 import { systemVariant, setSystemVariant, webProjectRoot } from './application-system-variants';
 import { parseFiniteFloat32 } from './application-float32';
+import { sessionMetadataApi } from './application-session-metadata';
 import { getFilterValueMap, setFilterValue, type RuntimeUser } from './application-filter-history';
 
 export type RuntimeSession = {
@@ -577,6 +578,7 @@ export function sessionApi(
         independentNumber('setNextNumber') ??
         ((id, value) => setNextNumber(db, document, id, value))
       )(id, value),
+    ...sessionMetadataApi(document),
     getSessionID: () => state.id,
     getUserID: () => userAttribute('ID'),
     getUserName: () => userAttribute('Name'),

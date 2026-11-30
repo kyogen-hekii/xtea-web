@@ -7581,6 +7581,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/storage/src/application-external-script.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/WebService.HTML", "driver/help/Function000.HTML"],
+      "change": "Web-only authenticated non-interactive execution admission layered on the shared XF000 runtime."
+    },
     "packages/storage/src/application-execution.ts": {
       "classification": "ported",
       "originals": [
@@ -7980,6 +7985,16 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/application-java-imports.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Table.HTML", "driver/help/Function000.HTML"],
+      "change": "Bounded guest-only Nashorn import facade using the existing Web Map. No JVM or copied Java."
+    },
+    "packages/storage/src/application-session-metadata.ts": {
+      "classification": "ported",
+      "originals": ["driver/help/Session.HTML", "XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Shared TypeScript Session metadata, digest, random text and byte API adapter."
     },
     "packages/storage/src/application-json-environment.ts": {
       "classification": "project-authored",

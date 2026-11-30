@@ -469,6 +469,17 @@ export class ApplicationTransactionCoordinator<
     );
   }
 
+  /** Test the authoritative pending SQL/audit state without settling the borrow. */
+  cleanManualRoot(owner: TransactionOwner) {
+    const current = this.#current(owner);
+    return (
+      !!current &&
+      current.turn.frames.length === 1 &&
+      !this.#effects.length &&
+      this.port.isClean?.(current.use) === true
+    );
+  }
+
   /** Refresh a clean standalone editor after explicit reload. No receipt, no
    * owner retirement, and never a rewind of pending caller SQL or outputs. */
   refreshCleanRoot(owner: TransactionOwner) {
@@ -507,6 +518,7 @@ export class ApplicationTransactionCoordinator<
     owner: TransactionOwner,
     attemptId: string,
     authority: TransactionCheckpointAuthority,
+    discardOnConflict = false,
   ): TransactionCheckpointOutcome {
     if (this.#revoking) return refuse('stale');
     if (authority.kind === 'explicit' && !authority.permitted) return refuse('unauthorized');
@@ -546,7 +558,7 @@ export class ApplicationTransactionCoordinator<
       const outputIds = this.#effects.flatMap((effect) =>
         effect.outputId === undefined ? [] : [effect.outputId],
       );
-      return this.#merge(turn, checkpoint, outputIds);
+      return this.#merge(turn, checkpoint, outputIds, discardOnConflict);
     });
     attempts!.set(attemptId, { outcome });
     return outcome;
@@ -650,12 +662,22 @@ export class ApplicationTransactionCoordinator<
     return outcome;
   }
 
-  #merge(turn: Turn<View>, checkpoint: WorkspaceCheckpoint, outputIds: readonly string[]) {
+  #merge(
+    turn: Turn<View>,
+    checkpoint: WorkspaceCheckpoint,
+    outputIds: readonly string[],
+    discardOnConflict = false,
+  ) {
     // Host preflight/authorization may have synchronously detected revocation.
     if (this.#revoking) return refuse('stale');
     const use = turn.use!;
     const result = this.port.commit({ ...checkpoint, use, outputIds });
     if (result.kind === 'merge-conflict') {
+      if (discardOnConflict)
+        return this.#fail(turn, {
+          kind: 'failed',
+          cause: new Error('確定が競合したため、外部実行の未確定変更を取り消しました。'),
+        });
       turn.blocked = { conflict: result, checkpoint, outputIds };
       const wait = this.#park(turn, turn.frames.at(-1)!, { stepId: checkpoint.checkpointId });
       return wait.kind === 'waiting' ? result : wait;

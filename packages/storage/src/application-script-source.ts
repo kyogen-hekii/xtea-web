@@ -1,5 +1,7 @@
 import {
+  checkRetainedScope,
   hasRuleEvent,
+  parseNativeScript,
   parseTimerOption,
   retainedScriptBindings,
   RetainedScopeError,
@@ -18,7 +20,34 @@ import {
   type ScriptSyntaxResult,
 } from './application-script-syntax';
 
-import { terminalHostError } from './errors';
+import { terminalHostError, webLimitRefusal } from './errors';
+
+/** Dynamic XF000 code runs in the same global binding environment as startup.
+ * Only policy refusals are terminal here; ordinary syntax/guest exceptions
+ * still take the driver's executeScript catch in the VM. */
+export function xf000DynamicProgram(body: string, shared: string, functionId: string) {
+  if (body.length + shared.length > SCRIPT_SYNTAX_MAX_TEXT)
+    throw webLimitRefusal('XF000 executeScript のスクリプトが大きすぎます。');
+  const text = body + shared;
+  try {
+    if (!checkRetainedScope(text, true)) {
+      // Only consult the Nashorn grammar on a failed Web parser pass. Native
+      // syntax errors still follow executeScript's ordinary exception path.
+      const native = parseNativeScript(text);
+      const extension = native.status === 'valid' ? native.extensions[0] : undefined;
+      if (extension)
+        throw terminalHostError(
+          new Error(
+            `${functionId} / executeScript ${extension.position.line}:${extension.position.column}: D16(a): Web未対応のNashorn構文: ${extension.name}`,
+          ),
+        );
+    }
+  } catch (error) {
+    if (!(error instanceof RetainedScopeError)) throw error;
+    throw terminalHostError(new Error(`${functionId} / executeScript ${error.message}`));
+  }
+  return { text };
+}
 
 /** Mark a policy refusal in the host before it crosses into guest code. */
 export function retainedOwnerProgram(
