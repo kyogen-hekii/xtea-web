@@ -139,15 +139,14 @@ async function setup(
     headers: recordSeedHeaders(),
     data: { definitionRevision: 1, values: { STATE: 'Y', DESCRIPTION: '使用可能' } },
   });
-  for (const values of model.candidates)
-    expect(
-      (
-        await page.request.post(base + '/execute/' + model.source.id + '_CRUD/records', {
-          headers: recordSeedHeaders(),
-          data: { definitionRevision: 1, values },
-        })
-      ).ok(),
-    ).toBe(true);
+  // Real XF200 writes share one Session checkpoint, so they stay sequential.
+  for (const values of model.candidates) {
+    const seeded = await page.request.post(base + '/execute/' + model.source.id + '_CRUD/records', {
+      headers: recordSeedHeaders(),
+      data: { definitionRevision: 1, values },
+    });
+    expect(seeded.ok(), await seeded.text()).toBe(true);
+  }
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: /元の見出し/ }).click();
   await expect(page.getByLabel('見出し名', { exact: true })).toBeVisible();
@@ -157,8 +156,11 @@ test('XF310 candidates page after filtering and restore the active page', async 
   page,
   runtimeSessionCleanup,
 }) => {
-  // Seed more than one full page through committed XF200 writes.
-  test.setTimeout(60_000);
+  // Seed more than one full page through 204 sequential committed XF200 writes
+  // (about 22 s alone, 37 s under the four-worker gate). Each 200-row candidate
+  // page then costs about 5 s of server time (known slowness, see
+  // docs/tasks/M2-W4LOAD.md), so 60 s was exhausted at the final add.
+  test.setTimeout(120_000);
   await setup(page, false, false, undefined, ({ candidates }) => {
     for (let i = 0; i < 201; i++)
       candidates.push({
