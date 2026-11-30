@@ -1346,6 +1346,98 @@ test.each(routes)(
 );
 
 test.each(routes)(
+  'A03 %s an idle legacy offer lends the Session with its pending SQL; a retained grid does not',
+  async (route) => {
+    const f = headerExecutionFixture('IdleAggregateHandoff');
+    const batch = f.document.functions.find(({ type }) => type === 'XF310')!;
+    batch.scripts.push(
+      headerRule(
+        `
+      const op=instance.createTableOperator('Update','${f.table.id}');
+      op.addKeyValue('TENANT',2026);op.addKeyValue('CODE','A');op.setValueOf('TITLE','from aggregate');
+      if(op.execute()!==1)throw Error('missing seeded row');
+      session.setAttribute('FROM_AGGREGATE','1');
+    `,
+        'AR',
+        'AR()',
+      ),
+    );
+    f.root.scripts[0]!.text = `
+      const op=instance.createTableOperator('Select','${f.table.id}');
+      op.addKeyValue('TENANT',2026);op.addKeyValue('CODE','A');
+      if(!op.next())throw Error('missing seeded row');
+      instance.returnMap.put('VISIBLE', op.getValueOf('TITLE'));
+      instance.returnMap.put('ATTRIBUTE', session.getAttribute('FROM_AGGREGATE'));
+      instance.commit();
+    `;
+    await withHost(
+      route,
+      f.definition,
+      async ({
+        store,
+        project,
+        root,
+        documentId,
+        executePost,
+        direct,
+        start,
+        readState,
+        state,
+        cancel,
+      }) => {
+        store.writeApplicationRecord(project, f.edit.id, 'create', {
+          definitionRevision: 1,
+          values: { ...headerKey, TITLE: 'seed' },
+        });
+        using db = new DatabaseSync(join(root, project, 'data.sqlite3'), { readOnly: true });
+        const table = quoteIdentifier(physicalTable(db, documentId, f.table.id));
+        const durable = () => db.prepare(`SELECT TITLE FROM ${table}`).get();
+        const history = () => db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all();
+        const before = history();
+        const path = batch.id + '/aggregate';
+        const opened = await executePost(path, headerKey);
+        expect(opened.status, await opened.clone().text()).toBe(200);
+        const legacy = await opened.json();
+        expect(legacy).toMatchObject({ directWrite: true, frameId: expect.any(String) });
+        expect(durable()).toEqual({ TITLE: 'seed' });
+        expect(history()).toEqual(before);
+        const otherFunction = await start(f.root.id, {});
+        expect(otherFunction).toMatchObject({
+          status: 'completed',
+          commits: 1,
+          result: { VISIBLE: 'from aggregate', ATTRIBUTE: '1' },
+        });
+        expect(durable()).toEqual({ TITLE: 'from aggregate' });
+        expect(history()).toHaveLength(before.length + 1);
+        expect(
+          (await direct(path, 'POST', headerKey, { 'X-Xtea-Aggregate-Owner': legacy.frameId }))
+            .status,
+        ).toBe(404);
+        const afterLegacy = history();
+        const retained = await readState(
+          await executePost(path + '/open', {
+            requestId: randomUUID(),
+            definitionRevision: 1,
+            parameters: headerKey,
+          }),
+        );
+        expect(retained.pending?.dialog.kind, retained.error).toBe('aggregate');
+        const denied = await executePost(f.root.id + '/start', {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters: {},
+        });
+        expect(denied.status).toBe(409);
+        expect(await state(retained)).toEqual(retained);
+        expect((await cancel(retained)).status).toBe('cancelled');
+        expect(history()).toEqual(afterLegacy);
+      },
+    );
+  },
+  30000,
+);
+
+test.each(routes)(
   'A03 %s detached child restoration recovers only the frame that owns the child',
   async (route) => {
     const f = rowAdditionFixture('RestoreLegacyFrame');
@@ -1401,22 +1493,44 @@ test.each(routes)(
           frameId,
           rowAddition: { child: { id: child.id }, draft },
         });
-        const finish = await direct(
-          path + '/add',
-          'POST',
-          {
-            action: 'finish',
-            executionId: child.id,
-            key: f.key,
-            revision,
-          },
-          { 'X-Xtea-Aggregate-Owner': frameId, 'X-Xtea-Aggregate-Attempt': randomUUID() },
-        );
+        const finishRequest = { action: 'finish', executionId: child.id, key: f.key, revision };
+        const finishHeaders = {
+          'X-Xtea-Aggregate-Owner': frameId,
+          'X-Xtea-Aggregate-Attempt': randomUUID(),
+        };
+        const finish = await direct(path + '/add', 'POST', finishRequest, finishHeaders);
         expect(finish.status, await finish.clone().text()).toBe(200);
+        const delivery = await finish.json();
+        expect(delivery).toMatchObject({
+          draft: {
+            header: draft.header,
+            rows: [
+              { operation: 'create', values: { SKU: 'X' } },
+              { operation: 'create', values: { SKU: 'Y' } },
+            ],
+          },
+        });
+        expect(delivery.child).toBeUndefined();
+        const replay = await direct(path + '/add', 'POST', finishRequest, finishHeaders);
+        expect(replay.status, await replay.clone().text()).toBe(200);
+        expect(await replay.json()).toEqual(delivery);
+        expect(
+          (
+            await direct(
+              path + '/add',
+              'POST',
+              { ...finishRequest, executionId: randomUUID() },
+              finishHeaders,
+            )
+          ).status,
+        ).toBe(409);
         expect(
           (await direct(path + '/close', 'POST', {}, { 'X-Xtea-Aggregate-Owner': frameId })).status,
         ).toBe(200);
         expect((await restore(child.id)).status).toBe(404);
+        expect(
+          (await direct(path, 'POST', f.key, { 'X-Xtea-Aggregate-Owner': frameId })).status,
+        ).toBe(404);
         const replacement = await executePost(path, f.key);
         expect(replacement.status, await replacement.clone().text()).toBe(200);
         expect((await replacement.json()).frameId).not.toBe(frameId);

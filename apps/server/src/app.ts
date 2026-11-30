@@ -2380,22 +2380,27 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
               execution.checkpointConflict ? 409 : 200,
             );
           }
-          // Recovery and subsequent reads of a known frame are lookups, not
-          // launch requests. An expired frame must never replay the read rules.
+          // A supplied owner is a binding, not permission to start a different
+          // frame. The compatibility editor may open again after SAVE using
+          // its exact ended registration, but a retired or foreign ID cannot
+          // fall through to a fresh synchronous read.
           const restoring =
             restoreChild !== undefined ||
             (frame !== undefined && c.req.header('x-xtea-restore') === '1');
-          const existing = restoring ? store.workspaceAggregate(project, client, fn) : undefined;
+          const existing =
+            frame !== undefined || restoring
+              ? store.workspaceAggregate(project, client, fn)
+              : undefined;
           if (
-            restoring &&
-            (!existing ||
-              existing.owner.ended ||
-              (frame !== undefined && frame !== existing.frameId) ||
-              (restoreChild !== undefined && existing.child()?.state.id !== restoreChild))
+            (frame !== undefined && existing?.frameId !== frame) ||
+            (restoreChild !== undefined && existing?.child()?.state.id !== restoreChild) ||
+            (restoring && (!existing || existing.owner.ended))
           )
             throw new StorageError('表示された一括編集画面が見つかりません。', 404);
           const registered =
-            existing ?? store.openWorkspaceAggregate(project, client, fn, key, authorize);
+            existing && !existing.owner.ended
+              ? existing
+              : store.openWorkspaceAggregate(project, client, fn, key, authorize);
           return c.json({
             ...runtimeAggregatePresentation(
               registered.owner.offer(key),
