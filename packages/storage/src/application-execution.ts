@@ -132,6 +132,7 @@ import {
   type RuntimeSession,
   type SessionNumberOperations,
 } from './application-session';
+import { copySessionTable } from './application-session-copy';
 import {
   FieldValidationError,
   StorageError,
@@ -7077,13 +7078,15 @@ export class BorrowedXf000Execution {
           const action = primitiveGuestString(vm, kind);
           const args = JSON.parse(primitiveGuestString(vm, request)) as unknown[];
           if (!Array.isArray(args)) throw new Error('Invalid borrowed XF000 control arguments.');
-          const checkpoint = action === 'commit' || action === 'rollback';
+          const checkpoint =
+            action === 'commit' || action === 'rollback' || action === 'copyTableRecords';
           const blockedCheckpoint =
             checkpoint &&
             (evaluators?.inOperation ||
               this.#evaluatorChildDepth > 0 ||
               this.#sublistValidationDepth > 0);
-          if (action === 'commit' && !blockedCheckpoint) snapshot(); // fallible Map preflight before requesting a receipt
+          if ((action === 'commit' || action === 'copyTableRecords') && !blockedCheckpoint)
+            snapshot(); // fallible Map preflight before requesting a receipt
           return { action, args, blockedCheckpoint };
         });
         if (input.blockedCheckpoint)
@@ -7139,6 +7142,25 @@ export class BorrowedXf000Execution {
                   frame,
                   input.args[0],
                   evaluators?.inOperation ? { checking: evaluators.checking } : undefined,
+                );
+                break;
+              case 'copyTableRecords':
+                this.#manual(frame, (view) => this.#assertCommitView(view));
+                this.#authorize('commit', frame.functionId);
+                result = await copySessionTable(
+                  {
+                    view: (work) =>
+                      this.#manual(frame, (view) => {
+                        this.#assertCommitView(view);
+                        return work(view);
+                      }),
+                    commit: () => this.#commit(frame),
+                    rollback: () => this.#rewind(frame),
+                    wrote: (count) => markDirty(true, count),
+                  },
+                  document,
+                  fn.id,
+                  input.args,
                 );
                 break;
               case 'commit':
@@ -12406,6 +12428,29 @@ export class ScriptExecution {
           this.consoleRouted = true;
         break;
       }
+      case 'copyTableRecords':
+        this.assertTransactionOwner();
+        assertTransactionCheckpointAllowed(this.db);
+        if (this.previewDepth || this.failedChild || TableEvaluators.inOperation(this.db))
+          throw terminalHostError(new Error('この実行位置では表を複写できません。'));
+        this.authorize?.('commit');
+        result = await copySessionTable(
+          {
+            view: (work) => {
+              this.guard();
+              return work(this.db);
+            },
+            commit: () => this.commit(),
+            rollback: () => this.rollback(),
+            wrote: (count) => {
+              if (count > 0) this.markWrite();
+            },
+          },
+          this.document,
+          callerId,
+          input.args,
+        );
+        break;
       case 'commit':
         this.commit();
         break;

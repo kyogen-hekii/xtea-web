@@ -3,7 +3,7 @@ import { hostOperation } from './host-access';
 import { bindCredentialSqlPolicy } from './connection-sql-policy';
 import { workspaceOperation } from './workspace-files';
 import { fileOperatorMethods, scriptFileOperators } from './application-file-operators';
-import { sessionMetadata } from './application-session-metadata';
+import { sessionMetadata, sessionTableApi } from './application-session-metadata';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   isDateEditCode,
@@ -22,6 +22,8 @@ import { userVariantDescription } from './application-field-options';
 import { formatCivilDate } from './application-date-format';
 import { systemVariant, setSystemVariant, webProjectRoot } from './application-system-variants';
 import { parseFiniteFloat32 } from './application-float32';
+import { sessionSystemApi } from './application-session-system';
+import { parseSessionXml } from './application-session-xml';
 import { getFilterValueMap, setFilterValue, type RuntimeUser } from './application-filter-history';
 
 export type RuntimeSession = {
@@ -552,6 +554,16 @@ export function sessionApi(
   const files = scriptFileOperators();
   const methods: Record<string, (...args: unknown[]) => unknown> = {
     ...sessionMetadata(document),
+    ...sessionSystemApi(document, state.user?.ID ?? ''),
+    ...sessionTableApi(document),
+    parseStringToGetXmlDocument: parseSessionXml,
+    decodeBase64StringToByteArray: (value) => {
+      if (typeof value !== 'string') return null;
+      if (value.length > 256 * 1024) throw webLimitRefusal('Base64文字列が上限を超えています。');
+      // Commons Codec accepts both alphabets, ignores non-alphabet characters
+      // and stops at the first padding character. Send only canonical wire bytes.
+      return Buffer.from(value.replace(/[^A-Za-z0-9+/_=-]/g, ''), 'base64').toString('base64');
+    },
     ...Object.fromEntries(
       fileOperatorMethods.map((name) => [name, (...args: unknown[]) => files(db, name, args)]),
     ),

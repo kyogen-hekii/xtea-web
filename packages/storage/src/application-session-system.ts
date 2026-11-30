@@ -1,0 +1,127 @@
+import { createHash, getHashes, randomInt } from 'node:crypto';
+import type { ModelDocument } from '@xtea/model';
+import { terminalHostError, webLimitRefusal } from './errors';
+
+export const sessionSystemMethods = [
+  'getDigestedValue',
+  'getDigestedValueForUser',
+  'getRandomString',
+  'getSystemProperty',
+];
+
+// A public compatibility view, not a filter over process.env or the imported
+// System attributes. Paths, JDBC URLs, accounts and passwords never enter it.
+const publicProperties = {
+  'file.encoding': 'UTF-8',
+  'line.separator': process.platform === 'win32' ? '\r\n' : '\n',
+  'file.separator': process.platform === 'win32' ? '\\' : '/',
+  'path.separator': process.platform === 'win32' ? ';' : ':',
+  'os.name': ({ win32: 'Windows', darwin: 'Mac OS X', linux: 'Linux' } as const)[
+    process.platform as 'win32' | 'darwin' | 'linux'
+  ],
+  'os.arch': ({ x64: 'amd64', arm64: 'aarch64', ia32: 'x86' } as const)[
+    process.arch as 'x64' | 'arm64' | 'ia32'
+  ],
+};
+
+const algorithms = new Map(
+  Object.entries({
+    MD2: 'md2',
+    MD5: 'md5',
+    SHA: 'sha1',
+    SHA1: 'sha1',
+    'SHA-1': 'sha1',
+    'SHA-224': 'sha224',
+    'SHA-256': 'sha256',
+    'SHA-384': 'sha384',
+    'SHA-512': 'sha512',
+    'SHA-512/224': 'sha512-224',
+    'SHA-512/256': 'sha512-256',
+    'SHA3-224': 'sha3-224',
+    'SHA3-256': 'sha3-256',
+    'SHA3-384': 'sha3-384',
+    'SHA3-512': 'sha3-512',
+    '1.2.840.113549.2.5': 'md5',
+    '1.3.14.3.2.26': 'sha1',
+    '2.16.840.1.101.3.4.2.1': 'sha256',
+    '2.16.840.1.101.3.4.2.2': 'sha384',
+    '2.16.840.1.101.3.4.2.3': 'sha512',
+  }),
+);
+const available = new Set(getHashes());
+const text = (value: unknown) => (value === null ? 'null' : String(value));
+function digest(value: unknown, name: unknown, expand: unknown = 1, salt: unknown = '') {
+  const algorithm = algorithms.get(
+    String(name)
+      .toUpperCase()
+      .replace(/^OID\./, ''),
+  );
+  if (!algorithm) return ''; // Source's NoSuchAlgorithmException branch.
+  if (!available.has(algorithm))
+    throw terminalHostError(new Error('このダイジェスト方式は実行環境で利用できません。'));
+  const rounds = Number(expand);
+  if (!Number.isInteger(rounds) || rounds <= -2147483648 || rounds > 2147483647)
+    throw terminalHostError(new Error('ダイジェストの反復回数は32ビット整数で指定してください。'));
+  const suffix = text(salt);
+  let result = text(value);
+  const count = Math.max(1, rounds);
+  if (count > 10000 || (Math.max(result.length, 128) + suffix.length) * count > 4 * 1024 * 1024)
+    throw webLimitRefusal('ダイジェストの入力・反復回数が上限を超えています。');
+  // Java's UTF-8 encoder replaces malformed UTF-16 with '?', not U+FFFD.
+  for (let i = 0; i < count; i++) {
+    const input = (result + suffix).replace(/[\uD800-\uDFFF]/gu, '?');
+    result = createHash(algorithm).update(input, 'utf8').digest('hex');
+  }
+  return result;
+}
+
+export function sessionSystemApi(document: ModelDocument, userId: string) {
+  function userDigest(user: unknown, value: unknown) {
+    const [algorithm = 'MD5', count = '1', salted = 'false'] = (
+      document.attributes.HashFormat ?? ''
+    )
+      .split(';')
+      .filter(Boolean);
+    const parsed = /^[+-]?\d+$/.test(count) ? Number(count) : NaN;
+    const valid = Number.isInteger(parsed) && parsed >= -2147483648 && parsed <= 2147483647;
+    return digest(
+      value,
+      algorithm,
+      valid ? parsed : 1,
+      valid && salted.toLowerCase() === 'true' ? user : '',
+    );
+  }
+  return {
+    getDigestedValue: (value: unknown, ...args: unknown[]) => {
+      if (!args.length) return userDigest(userId, value);
+      if (args.length !== 1 && args.length !== 3)
+        throw new Error('ダイジェストの引数を確認してください。');
+      return digest(value, args[0], args[1], args[2]);
+    },
+    getDigestedValueForUser: (...args: unknown[]) =>
+      args.length === 1 ? userDigest(userId, args[0]) : userDigest(args[0], args[1]),
+    getRandomString: (length: unknown, characters: unknown) => {
+      if (typeof length !== 'number' || !Number.isInteger(length) || length < 0)
+        throw new Error('ランダム文字列の長さは非負の整数で指定してください。');
+      if (!length) return '';
+      if (length > 32768) throw webLimitRefusal('ランダム文字列の長さが上限を超えています。');
+      if (typeof characters !== 'string')
+        throw terminalHostError(new Error('ランダム文字列に使用する文字を指定してください。'));
+      if (!characters.length) throw new Error('ランダム文字列に使用する文字がありません。');
+      if (characters.length > 65536)
+        throw webLimitRefusal('ランダム文字列の文字集合が上限を超えています。');
+      if (/[\uD800-\uDFFF]/.test(characters))
+        throw terminalHostError(
+          new Error('ランダム文字列の文字集合にサロゲートは指定できません。'),
+        );
+      return Array.from({ length }, () => characters[randomInt(characters.length)]!).join('');
+    },
+    getSystemProperty: (key: unknown) => {
+      if (typeof key === 'string' && Object.hasOwn(publicProperties, key)) {
+        const value = publicProperties[key as keyof typeof publicProperties];
+        if (value !== undefined) return value;
+      }
+      throw terminalHostError(new Error('このシステムプロパティはWebの公開対象ではありません。'));
+    },
+  };
+}

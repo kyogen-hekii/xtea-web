@@ -8,6 +8,7 @@ import { scriptDialogEnvironment } from './application-script-dialogs';
 import type { QuickJSAsyncContext, QuickJSHandle } from 'quickjs-emscripten';
 import { mapTransferEnvironment, type MapTransfer } from './application-map-transfer';
 import { exactLongJsonEnvironment } from './application-json-environment';
+import { sessionDataEnvironment } from './application-session-data-environment';
 import { guestExtractionBootstrap } from './application-offer-projection';
 import { fileOperatorGuestMethods } from './application-file-operators';
 
@@ -1078,6 +1079,20 @@ export function scriptHostEnvironment(
         const value = __adapterBridge(__session,()=>__stringify({name,args}),__parse);
         return name==='getFilterValueMap' ? new ScriptMap(value) : value;
       };
+    }
+    ${
+      functionType === 'XF000' && methods.includes('copyTableRecords')
+        ? `
+    session.copyTableRecords=(from,into,mode,count=0,each=true)=>__sendControl('copyTableRecords',()=>{
+      if (![from,into,mode].every(value=>typeof value==='string') || !Number.isInteger(count) || typeof each!=='boolean')
+        __transportRefusal('copyTableRecords: invalid Session arguments');
+      return [from,into,mode,count,each];
+    },__nativeParse,true);`
+        : ''
+    }
+    if (${methods.includes('parseStringToGetXmlDocument')}) {
+      ${sessionDataEnvironment}
+      __installSessionData(session,session.parseStringToGetXmlDocument,session.decodeBase64StringToByteArray);
     }
     session.executeFunction = (id,parameters=null) => {
       const map=parameters===null?new ScriptMap():parameters;

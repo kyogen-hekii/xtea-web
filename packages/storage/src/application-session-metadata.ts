@@ -1,7 +1,62 @@
-import { editorSystemOf, type ModelDocument } from '@xtea/model';
+import { editorSystemOf, type ModelDocument, type ModelField } from '@xtea/model';
 import { webProjectRoot } from './application-system-variants';
 import { terminalHostError } from './errors';
 import { workspacePath, workspaceURI } from './workspace-files';
+
+export const sessionTableMethods = [
+  'getTableName',
+  'getFieldName',
+  'getFieldType',
+  'getFieldSize',
+  'getFieldDecimal',
+  'compressTable',
+  'copyTableRecords',
+];
+
+export function sessionTableApi(document: ModelDocument) {
+  const table = (id: unknown) => document.tables.find((table) => table.id === id);
+  const field = (t: unknown, id: unknown) => table(t)?.fields.find((field) => field.id === id);
+  const digits = (
+    f: ModelField | undefined,
+    attribute: 'Size' | 'Decimal',
+    key: 'size' | 'scale',
+  ) => {
+    if (!f) return '';
+    const raw = f.attributes[attribute];
+    // Prefer untouched native lexical spelling, but not stale raw values after
+    // an edit to the canonical field. The native getter itself returns String.
+    return raw !== undefined && (Number(raw) === f[key] || (raw === '' && f[key] === 0))
+      ? raw
+      : String(f[key]);
+  };
+  return {
+    getTableName: (id: unknown) => table(id)?.name ?? '',
+    getFieldName: (t: unknown, id: unknown) => field(t, id)?.name ?? '',
+    getFieldType: (t: unknown, id: unknown) => {
+      const f = field(t, id);
+      return f?.attributes.Type?.trim().toUpperCase() === f?.type &&
+        f?.attributes.Type !== undefined
+        ? f.attributes.Type
+        : (f?.type ?? '');
+    },
+    getFieldSize: (t: unknown, id: unknown) => digits(field(t, id), 'Size', 'size'),
+    getFieldDecimal: (t: unknown, id: unknown) => digits(field(t, id), 'Decimal', 'scale'),
+    compressTable: () => {
+      // The original invokes the per-table Derby storage-engine procedure.
+      // SQLite VACUUM is database-wide and cannot run in the Session transaction.
+      throw terminalHostError(
+        new Error('compressTable: Derbyの表単位圧縮はSQLiteでは実行できません。'),
+      );
+    },
+    copyTableRecords: () => {
+      throw terminalHostError(
+        new Error(
+          'copyTableRecords: このスクリプトの実行位置では表複写のトランザクションを管理できません。',
+        ),
+      );
+    },
+  };
+}
 
 /** Session.HTML:35–56. Both QuickJS bridges use the same bean-property aliases. */
 export const sessionMetadataProperties = {
@@ -61,7 +116,6 @@ export function sessionMetadata(document: ModelDocument) {
     },
     getSubDBUser: () => unavailable('getSubDBUser'),
     getSubDBPassword: () => unavailable('getSubDBPassword'),
-    getSystemProperty: () => unavailable('getSystemProperty'),
     setUserAttribute: () => unavailable('setUserAttribute'),
   };
 }
@@ -71,6 +125,5 @@ export const sessionMetadataMethods = [
   'getSubDBName',
   'getSubDBUser',
   'getSubDBPassword',
-  'getSystemProperty',
   'setUserAttribute',
 ] as const;

@@ -43,8 +43,12 @@ export function decodeXml(bytes: Uint8Array): { text: string; encoding: string }
   }
 }
 
+export function createXmlParser() {
+  return new SaxesParser({ xmlns: false });
+}
+
 export function parseXml(text: string, expectedRoot: string | null = 'System'): XmlNode {
-  const parser = new SaxesParser({ xmlns: false });
+  const parser = createXmlParser();
   const stack: XmlNode[] = [];
   const siblingCounts = new Map<string, Map<string, number>>();
   let root: XmlNode | undefined;

@@ -1,0 +1,369 @@
+// This code is installed inside the existing script VM, never on the host global.
+export const sessionDataEnvironment = String.raw`
+  const __installSessionData = (api, parseXml, decodeBase64) => {
+    const own=Object.hasOwn, quote=JSON.stringify;
+    const bad=()=>{throw new Error('XMLまたはJSONの引数・型・位置を確認してください。');};
+    const limit=()=>__transportRefusal('Session XML/JSON/Base64 size or depth limit');
+    const max=256*1024;
+    const names=/^[:A-Z_a-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u02ff\u0370-\u037d\u037f-\u1fff\u200c-\u200d\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\u{10000}-\u{effff}][:A-Z_a-z0-9.\-\u00b7\u0300-\u036f\u203f-\u2040\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u02ff\u0370-\u037d\u037f-\u1fff\u200c-\u200d\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\u{10000}-\u{effff}]*$/u;
+    const nameOf=value=>typeof value==='string' && names.test(value) && !/[\r\n]$/.test(value)?value:bad();
+    const xmlText=value=>{
+      const text=String(value);
+      if(text.length>max) limit();
+      if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/u.test(text)) bad();
+      return text;
+    };
+    class XmlList {
+      #read;
+      constructor(items) { this.#read=typeof items==='function'?items:()=>items; }
+      size() { return this.#read().length; }
+      getLength() { return this.size(); }
+      get(i) { return this.item(i) ?? bad(); }
+      item(i) { return Number.isInteger(i)&&i>=0?this.#read()[i]??null:null; }
+      [Symbol.iterator]() { return this.#read()[Symbol.iterator](); }
+    }
+    const characterData=['text','cdata','comment','pi'];
+    const checkedXmlData=(kind,value)=>{
+      const text=xmlText(value);
+      if((kind==='comment' && (text.includes('--')||text.endsWith('-'))) ||
+        (kind==='cdata'&&text.includes(']]>')) || (kind==='pi'&&text.includes('?>'))) bad();
+      return text;
+    };
+    class XmlNode {
+      #kind; #doc; #name; #value; #attributes; #children=[]; #parent=null;
+      constructor(kind,doc,name,value,attributes) {
+        this.#kind=kind;this.#doc=doc;this.#name=name;this.#value=value??'';
+        this.#attributes=Object.assign(Object.create(null),attributes);
+      }
+      get nodeName() { return this.getNodeName(); }
+      get tagName() { return this.#name; }
+      get documentElement() { return this.getDocumentElement(); }
+      get textContent() { return this.getTextContent(); }
+      set textContent(value) { this.setTextContent(value); }
+      getNodeName() { return this.#name; }
+      getTagName() { return this.#name; }
+      getDocumentElement() { return this.#children.find(node=>node.#kind==='element')??null; }
+      getOwnerDocument() { return this.#doc; }
+      getParentNode() { return this.#parent; }
+      getChildNodes() { return new XmlList(()=>this.#children); }
+      getFirstChild() { return this.#children[0]??null; }
+      getLastChild() { return this.#children[this.#children.length-1]??null; }
+      getNextSibling() { return this.#parent?.#children[this.#parent.#children.indexOf(this)+1]??null; }
+      getPreviousSibling() { return this.#parent?.#children[this.#parent.#children.indexOf(this)-1]??null; }
+      hasChildNodes() { return this.#children.length>0; }
+      hasAttributes() { return Object.keys(this.#attributes).length>0; }
+      getNodeType() { return {element:1,text:3,cdata:4,pi:7,comment:8,document:9}[this.#kind]; }
+      getNodeValue() { return characterData.includes(this.#kind)?this.#value:null; }
+      setNodeValue(value) { if(characterData.includes(this.#kind)) this.setData(value); }
+      getData() { if(!characterData.includes(this.#kind)) bad(); return this.#value; }
+      setData(value) { if(!characterData.includes(this.#kind)) bad();this.#value=checkedXmlData(this.#kind,value??''); }
+      getLength() { return this.getData().length; }
+      appendData(value) { this.setData(this.getData()+xmlText(value)); }
+      getTarget() { return this.#kind==='pi'?this.#name:bad(); }
+      getAttribute(name) { return this.#attributes[String(name)]??''; }
+      hasAttribute(name) { return own(this.#attributes,String(name)); }
+      setAttribute(name,value) { if(this.#kind!=='element') bad(); this.#attributes[nameOf(name)]=xmlText(value); }
+      removeAttribute(name) { delete this.#attributes[String(name)]; }
+      createElement(name) { if(this.#kind!=='document') bad(); return new XmlNode('element',this,nameOf(name)); }
+      #createData(kind,name,value) {
+        if(this.#kind!=='document') bad();return new XmlNode(kind,this,name,checkedXmlData(kind,value));
+      }
+      createTextNode(text) { return this.#createData('text','#text',text); }
+      createCDATASection(text) { return this.#createData('cdata','#cdata-section',text); }
+      createComment(text) { return this.#createData('comment','#comment',text); }
+      createProcessingInstruction(target,data) {
+        if(nameOf(target).toLowerCase()==='xml') bad();return this.#createData('pi',target,data);
+      }
+      #admitChild(child,replaced=null) {
+        if(!(child instanceof XmlNode) || child.#doc!==(this.#doc??this) || !['element','document'].includes(this.#kind)) bad();
+        let depth=0;
+        for(let p=this;p;p=p.#parent) { if(child===p) bad();if(++depth>64) limit(); }
+        if(this.#kind==='document') {
+          if(child.#kind==='text'||child.#kind==='cdata') bad();
+          const root=this.getDocumentElement();if(child.#kind==='element'&&root&&root!==child&&root!==replaced) bad();
+        }
+      }
+      appendChild(child) { return this.insertBefore(child,null); }
+      insertBefore(child,reference) {
+        if(reference!==null && !this.#children.includes(reference)) bad();
+        this.#admitChild(child);
+        if(child===reference) return child;
+        if(child.#parent) child.#parent.removeChild(child);
+        const i=reference===null?this.#children.length:this.#children.indexOf(reference);
+        this.#children.splice(i,0,child);child.#parent=this;return child;
+      }
+      replaceChild(child,old) {
+        if(!this.#children.includes(old)) bad();
+        this.#admitChild(child,old);
+        if(child===old) return old;
+        if(child.#parent) child.#parent.removeChild(child);
+        this.#children[this.#children.indexOf(old)]=child;child.#parent=this;old.#parent=null;return old;
+      }
+      #clone(owner,deep,depth) {
+        if(depth>64) limit();
+        const node=new XmlNode(this.#kind,owner,this.#name,this.#value,this.#attributes);
+        if(deep) for(const child of this.#children) node.appendChild(child.#clone(owner??node,true,depth+1));
+        return node;
+      }
+      cloneNode(deep) { return this.#clone(this.#doc,Boolean(deep),0); }
+      importNode(node,deep) {
+        if(this.#kind!=='document' || !(node instanceof XmlNode) || node.#kind==='document') bad();
+        return node.#clone(this,Boolean(deep),0);
+      }
+      removeChild(child) {
+        const i=this.#children.indexOf(child);if(i<0) bad();
+        this.#children.splice(i,1);child.#parent=null;return child;
+      }
+      getTextContent() {
+        if(this.#kind==='document') return null;
+        if(this.#kind!=='element') return this.#value;
+        let text='';
+        this.#walk(node=>{ if(node.#kind==='text'||node.#kind==='cdata') { text+=node.#value;if(text.length>max) limit(); } });
+        return text;
+      }
+      setTextContent(value) {
+        if(this.#kind==='document') return;
+        if(this.#kind!=='element') {this.setData(value);return;}
+        const text=value===null?'':xmlText(value);
+        for (const child of this.#children) child.#parent=null;
+        this.#children=[]; if(text) this.appendChild(this.#doc.createTextNode(text));
+      }
+      #walk(visit) {
+        const walk=(node,depth)=>{ if(depth>64) limit(); for(const child of node.#children){visit(child);walk(child,depth+1);} };
+        walk(this,0);
+      }
+      #matching(name) {
+        const items=[];
+        this.#walk(node=>{if(node.#kind==='element'&&(name==='*'||node.#name===name)) items.push(node);});
+        return items;
+      }
+      getElementsByTagName(name) { return new XmlList(()=>this.#matching(name)); }
+      findElements(name) { return new XmlList(this.#matching(name)); }
+      static from(wire) {
+        const doc=new XmlNode('document',null,'#document');
+        const append=(parent,item)=>{
+          const node=new XmlNode(item.kind,doc,item.name??(item.kind==='cdata'?'#cdata-section':'#'+item.kind),item.value,item.attributes);
+          parent.appendChild(node);if(item.children) for(const child of item.children) append(node,child);
+        };
+        for(const item of wire) append(doc,item);return doc;
+      }
+      static serialize(doc) {
+        if(!(doc instanceof XmlNode)||doc.#kind!=='document') bad();
+        const escape=(s,attr)=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\r/g,'&#13;')
+          .replace(attr?/"|\t|\n/g:/$^/g,c=>c==='"'?'&quot;':c==='\t'?'&#9;':'&#10;');
+        let text='<?xml version="1.0" encoding="UTF-8" standalone="no"?>';
+        const add=part=>{text+=part;if(text.length>max) limit();};
+        const emit=(node,depth)=>{
+          if(depth>64) limit();
+          const value=node.#value;
+          if(node.#kind==='element') {
+            add('<'+node.#name);for(const [key,v] of Object.entries(node.#attributes)) add(' '+key+'="'+escape(v,true)+'"');
+            if(!node.#children.length) {add('/>');return;}
+            add('>');for(const child of node.#children) emit(child,depth+1);add('</'+node.#name+'>');
+          } else if(node.#kind==='text') add(escape(value,false));
+          else if(node.#kind==='comment' && !value.includes('--') && !value.endsWith('-')) add('<!--'+value+'-->');
+          else if(node.#kind==='pi' && !value.includes('?>')) add('<?'+node.#name+(value?' '+value:'')+'?>');
+          else if(node.#kind==='cdata' && !value.includes(']]>')) add('<![CDATA['+value+']]>');
+          else bad();
+        };
+        for(const child of doc.#children) emit(child,0);return text;
+      }
+    }
+    const xml=value=>value instanceof XmlNode?value:bad();
+    api.createXmlDocument=(...args)=>{
+      const doc=XmlNode.from([]);if(args.length) doc.appendChild(doc.createElement(args[0]));return doc;
+    };
+    api.createXmlNode=(doc,name)=>xml(doc).createElement(name);
+    api.getXmlNode=(node,name)=>xml(node).getElementsByTagName(name).item(0);
+    api.getXmlNodeList=(node,name)=>xml(node).findElements(name); // Java helper copies the DOM NodeList into an ArrayList.
+    api.getXmlNodeContent=(node,name)=>(api.getXmlNode(node,name)??bad()).getTextContent();
+    api.parseStringToGetXmlDocument=(...args)=>{const wire=parseXml(...args);return wire===null?null:XmlNode.from(wire);};
+    api.parseXmlDocumentToGetString=doc=>XmlNode.serialize(doc);
+
+    // org.json's checked accessors are not JS property indexing. Keep wrapper
+    // identity in the VM, including after an inserted object is looked up again.
+    const jsonNull=Object.freeze({toString:()=> 'null',toJSON:()=>null});
+    // Keep parsed floating-point provenance internally for Java Number.intValue().
+    class JsonDouble { constructor(value) { this.value=value; } }
+    const exposed=value=>value instanceof JsonDouble?value.value:value;
+    const doubleToken=/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[fFdD]?$/;
+    const intToken=/^[+-]?\d+$/;
+    const javaTrim=s=>s.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g,'');
+    const parseDoubleText=s=>{
+      const text=javaTrim(s);
+      if(doubleToken.test(text)) return Number(text.replace(/[fFdD]$/,''));
+      if(/^[+-]?(?:NaN|Infinity)$/.test(text)) return Number(text.replace(/^\+/,''));
+      if(/^[+-]?0x(?:[a-fA-F\d]+\.?[a-fA-F\d]*|\.[a-fA-F\d]+)[pP][+-]?\d+[fFdD]?$/.test(text))
+        __transportRefusal('Session JSON hexadecimal floating-point values are not supported');
+      return bad();
+    };
+    class JsonContainer {
+      #values; #array;
+      constructor(array) { this.#array=array;this.#values=array?[]:Object.create(null); }
+      static check(value,array) {
+        return value instanceof JsonContainer && value.#array===array?value:bad();
+      }
+      #key(key) {
+        if(!this.#array) return key===null?bad():String(key);
+        if(!Number.isSafeInteger(key)) bad();return key;
+      }
+      #required(key) { key=this.#key(key);if(!own(this.#values,key)) bad();return this.#values[key]; }
+      get(key) { return exposed(this.#required(key)); }
+      opt(key) { return key===null?null:exposed(this.#values[this.#key(key)]??null); }
+      has(key) { return key!==null && own(this.#values,this.#key(key)); }
+      length() { return this.#array?this.#values.length:Object.keys(this.#values).length; }
+      isNull(key) { const value=this.opt(key);return value===null||value===jsonNull; }
+      getString(key) { const v=this.get(key);return typeof v==='string'?v:bad(); }
+      getBoolean(key) { const v=this.get(key);if(typeof v==='boolean')return v;if(typeof v==='string'&&v.toLowerCase()==='true')return true;if(typeof v==='string'&&v.toLowerCase()==='false')return false;return bad(); }
+      getDouble(key) { const v=this.get(key);if(typeof v==='number')return v;if(__isLongBox(v))return Number(v.text);if(typeof v==='string')return parseDoubleText(v);return bad(); }
+      getInt(key) {
+        const v=this.#required(key);
+        if(v instanceof JsonDouble) return Math.trunc(Math.max(-2147483648,Math.min(2147483647,v.value)))||0;
+        if(__isLongBox(v)) return Number(BigInt.asIntN(32,BigInt(v.text)));
+        if(typeof v==='number') return v|0;
+        if(typeof v==='string'&&intToken.test(v)&&Number(v)>=-2147483648&&Number(v)<=2147483647)return Number(v);
+        return bad();
+      }
+      getJSONObject(key) { return JsonContainer.check(this.get(key),false); }
+      getJSONArray(key) { return JsonContainer.check(this.get(key),true); }
+      put(...args) {
+        let [key,value]=args;if(this.#array&&args.length===1) {value=key;key=this.#values.length;}
+        key=this.#key(key);
+        if(this.#array&&key<0) bad();
+        if(this.#array&&key>16384) limit();
+        if(!this.#array&&value===null) {delete this.#values[key];return this;}
+        if(value!==null && value!==jsonNull && !__isLongBox(value) && !(value instanceof JsonContainer) &&
+           !['boolean','string','number'].includes(typeof value)) bad();
+        if(typeof value==='number'&&!Number.isFinite(value)) bad();
+        if(this.#array) while(this.#values.length<key) this.#values.push(jsonNull);
+        this.#values[key]=value??jsonNull;return this;
+      }
+      toJSON() {
+        if(this.#array) return this.#values.map(exposed);
+        const object=Object.create(null);
+        for(const key of Object.keys(this.#values)) object[key]=exposed(this.#values[key]);
+        return object;
+      }
+      toString() {
+        const seen=new Set();let result='';
+        const add=part=>{result+=part;if(result.length>max) limit();};
+        function emit(value,depth) {
+          if(depth>64) limit();
+          if(value===jsonNull || value===null) add('null');
+          else if(__isLongBox(value)) {
+            const text=value.text;
+            if(typeof text!=='string'||!(/^-?(?:0|[1-9]\d*)$/.test(text))||text.length>20||
+              BigInt.asIntN(64,BigInt(text))!==BigInt(text)) bad();
+            add(text);
+          } else if(value instanceof JsonContainer) {
+            if(seen.has(value)) bad();seen.add(value);
+            const array=value.#array;add(array?'[':'{');let first=true;
+            for(const key of Object.keys(value.#values)) {
+              if(!first) add(',');first=false;if(!array) add(quote(key)+':');emit(value.#values[key],depth+1);
+            }
+            add(array?']':'}');seen.delete(value);
+          } else {
+            const item=exposed(value);
+            if(typeof item==='number'&&!Number.isFinite(item)) bad();
+            add(Object.is(item,-0)?'-0':quote(item));
+          }
+        }
+        try {emit(this,0);return result;} catch(e) {if(e instanceof Error) return null;throw e;}
+      }
+      static parse(input,array) {
+        if(typeof input!=='string') return null;if(input.length>max) limit();
+        const invalid={}, oversized={}, unsupported={};
+        let i=0;
+        const peek=()=>input[i]??'\0';
+        const white=()=>{while(peek()!=='\0'&&peek()<=' ') i++;};
+        const escapes=Object.assign(Object.create(null), { b:'\b',t:'\t',n:'\n',f:'\f',r:'\r','/':'/','\\':'\\','"':'"',"'":"'" });
+        function quoted(mark) {
+          i++;let value='';
+          while(peek()!=='\0') {
+            const char=input[i++];
+            if(char===mark) return value;
+            if(char==='\r'||char==='\n') throw invalid;
+            if(char!=='\\') {value+=char;continue;}
+            const esc=input[i++];
+            if(esc==='u') {
+              const hex=input.slice(i,i+4);if(!/^[a-fA-F\d]{4}$/.test(hex)) throw invalid;
+              value+=String.fromCharCode(parseInt(hex,16));i+=4;
+            } else {
+              if(!own(escapes,esc)) throw invalid;value+=escapes[esc];
+            }
+          }
+          throw invalid;
+        }
+        function scalar() {
+          const start=i;
+          while(peek()>=' ' && !',:]}/\\"[{;=#'.includes(peek())) i++;
+          const token=javaTrim(input.slice(start,i));if(!token) throw invalid;
+          switch(token.toLowerCase()) {case 'true':return true;case 'false':return false;case 'null':return jsonNull;}
+          if(!/^[\d.\-+]/.test(token)) return token;
+          if(/^0[xX][+-]?[a-fA-F\d]+$/.test(token)) {
+            const hex=token.slice(2), n=parseInt(hex,16);
+            if(n>=-2147483648&&n<=2147483647) return n||0;
+          }
+          if(intToken.test(token)) {
+            const normalized=token.replace(/^([+-]?)0+(?=\d)/,'$1');
+            if(normalized.length>20) return token;
+            const int=BigInt(normalized);
+            if(int!==BigInt.asIntN(64,int)) return token; // Original overflows to String.
+            const number=Number(int);
+            return Number.isSafeInteger(number)?number:new LongBox(int.toString());
+          }
+          if(/[.eE]/.test(token) && doubleToken.test(token)) return new JsonDouble(Number(token.replace(/[fFdD]$/,'')));
+          if(/^0[xX]/.test(token) && /[pP]/.test(token)) throw unsupported;
+          return token;
+        }
+        function value(depth) {
+          if(depth>64) throw oversized;white();
+          const start=peek();
+          if(start==='"'||start==="'") return quoted(start);
+          if(start!=='{'&&start!=='[') return scalar();
+          const seq=start==='[',end=seq?']':'}',out=new JsonContainer(seq);i++;white();
+          if(peek()===end) {i++;return out;}
+          while(i<input.length) {
+            let key;
+            if(seq) {key=out.#values.length;if(key>16384) throw oversized;}
+            else {
+              const parsedKey=value(depth+1);
+              if(parsedKey instanceof JsonContainer || parsedKey instanceof JsonDouble) throw unsupported;
+              key=String(parsedKey);if(out.has(key)) throw invalid;white();
+              if(peek()==='=') {i++;if(peek()==='>') i++;} else if(peek()===':') i++;else throw invalid;
+            }
+            const item=seq&&peek()===','?jsonNull:value(depth+1);
+            if(!seq && item instanceof JsonDouble&&!Number.isFinite(item.value)) throw invalid;
+            out.#values[key]=item;white();
+            if(peek()===end){i++;return out;}
+            if(peek()!==','&&peek()!==';') throw invalid;
+            i++;white();if(peek()===end){i++;return out;}
+          }
+          throw invalid;
+        }
+        try {
+          white();if(peek()!==(array?'[':'{')) return null;
+          // Released String constructors consume one root, not the suffix.
+          return value(0);
+        } catch(e) {
+          if(e===oversized) limit();
+          if(e===unsupported) __transportRefusal('Session JSON key or numeric notation is not portable');
+          if(e===invalid) return null;throw e;
+        }
+      }
+    }
+    function json(args,array) {
+      return args.length ? JsonContainer.parse(args[0],array) : new JsonContainer(array);
+    }
+    api.createJsonObject=(...args)=>json(args,false);
+    api.createJsonArray=(...args)=>json(args,true);
+    api.getJsonObject=(object,key)=>JsonContainer.check(object,typeof key==='number').getJSONObject(key);
+    api.getJsonArray=(object,key)=>JsonContainer.check(object,false).getJSONArray(key);
+    api.decodeBase64StringToByteArray=value=>typeof value==='string'?__bytesFromWire(decodeBase64(value)):null;
+    api.encodeByteArrayToBase64String=value=>{
+      if(!__isNativeByteArray(value)) return '';
+      if(__byteLength(value)>max) limit();
+      return __bytesToWire(value);
+    };
+  };
+`;

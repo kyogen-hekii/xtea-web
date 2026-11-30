@@ -8060,6 +8060,26 @@
       "originals": ["XeadDriver/src/xeadDriver/Session.java", "driver/help/Session.HTML"],
       "change": "S26 TypeScript SMTP/MIME/charset adapter from the documented sendMail contract. Project-authored bounded Node transport and Java-encoder observation adapter; no runtime dependency or copied Java bodies."
     },
+    "packages/storage/src/application-session-copy.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java", "driver/help/Session.HTML"],
+      "change": "S18 table copy modes mapped to the existing SQLite workspace and Session checkpoints; no Java bodies or new dependencies."
+    },
+    "packages/storage/src/application-session-data-environment.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java", "driver/help/Session.HTML"],
+      "change": "S28 project-authored guest XML/JSON/byte-array carriers and Session API adaptation."
+    },
+    "packages/storage/src/application-session-xml.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java", "driver/help/Session.HTML"],
+      "change": "S28 bounded event parser over the existing Saxes input adapter, refusing external entities and DTDs."
+    },
+    "packages/storage/src/application-session-system.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java", "driver/help/Session.HTML"],
+      "change": "S29 digest, randomness and secret-safe system-property projection; existing Node primitives."
+    },
     "packages/storage/src/application-session.ts": {
       "classification": "ported",
       "originals": [
@@ -8070,7 +8090,7 @@
     "packages/storage/src/application-session-metadata.ts": {
       "classification": "project-authored",
       "originals": ["driver/help/Session.HTML", "XeadDriver/src/xeadDriver/Session.java"],
-      "change": "S10/S11 Web Session property aliases, virtual identifiers and explicit credential and JVM access refusals. No copied Java bodies."
+      "change": "S10/S11 Web Session aliases, virtual identifiers and credential refusals; S18 model metadata and Derby-only compression refusal. No copied Java bodies."
     },
     "packages/storage/src/application-session-login-script.ts": {
       "classification": "project-authored",

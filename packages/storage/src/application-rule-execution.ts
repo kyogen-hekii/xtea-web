@@ -63,7 +63,8 @@ import {
   sessionApi,
   type SessionNumberOperations,
 } from './application-session';
-import { sessionMetadataMethods } from './application-session-metadata';
+import { sessionSystemMethods } from './application-session-system';
+import { sessionMetadataMethods, sessionTableMethods } from './application-session-metadata';
 import { authorizeConnection, withGeneratedReadAuthorization } from './connection-authorization';
 import type { TransactionOwner } from './application-transaction-coordinator';
 import { validateReturnMap } from './application-argument-contracts';
@@ -277,7 +278,11 @@ type ListReferEntry = {
 
 // Shared API implementations, including the separately policy-bound host lane.
 export const borrowedRuleSessionMethods = [
+  ...sessionSystemMethods,
   ...sessionMetadataMethods,
+  ...sessionTableMethods,
+  'parseStringToGetXmlDocument',
+  'decodeBase64StringToByteArray',
   'getAttribute',
   'setAttribute',
   'getSessionID',
