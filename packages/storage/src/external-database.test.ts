@@ -42,7 +42,12 @@ import { filterPromptLists } from './application-prompt-list';
 import { userVariantChoices, userVariantDescription } from './application-field-options';
 import { newRuntimeSession } from './application-session';
 import { systemVariant } from './application-system-variants';
-import { guardDelete, preflightDeleteGraph, validateReferences } from './application-record-values';
+import {
+  guardDelete,
+  preflightDeleteGraph,
+  validateReferences,
+  validateUniqueKeys,
+} from './application-record-values';
 import { openDatabase } from './sqlite';
 import { SqliteSessionWorkspacePort } from './sqlite-session-workspace';
 import { ProjectStore } from './index';
@@ -119,6 +124,7 @@ function setup() {
     failCommit: false,
     failDdl: false,
     width: 4,
+    uniqueIndexes: [] as ExternalRow[],
     rows: [{ REGION: 'EA', LABEL: 'East' }] as ExternalRow[],
     txRows: undefined as ExternalRow[] | undefined,
     savepoints: new Map<string, ExternalRow[]>(),
@@ -135,7 +141,11 @@ function setup() {
         return result([
           { name: 'region code', type: `character varying(${fixtures.width})`, required: true },
           { name: 'LABEL', type: 'character varying(40)', required: false },
+          ...(lookup.fields.some(({ id }) => id === 'AMOUNT')
+            ? [{ name: 'Price', type: 'numeric(26,5)', required: false }]
+            : []),
         ]);
+      if (sql.includes('pg_catalog.pg_index')) return result(fixtures.uniqueIndexes);
       if (sql.includes('pg_catalog.pg_constraint')) return result([{ name: 'region code' }]);
       if (sql.includes('relhastriggers') && sql.includes(' AS ok')) return result([{ ok: true }]);
       if (sql.includes('pg_catalog.pg_class'))
@@ -151,13 +161,21 @@ function setup() {
         fixtures.savepoints.delete(sql.split(' ').at(-1)!);
       } else if (sql.startsWith('UPDATE ONLY ')) {
         const column = sql.includes('WHERE "LABEL"=') ? 'LABEL' : 'REGION';
-        const rows = fixtures.txRows!.filter((item) => item[column] === params[0]);
-        for (const row of rows) row.LABEL = String(params[1]);
+        const nullLabel = sql.includes('WHERE "LABEL" IS NULL');
+        const rows = fixtures.txRows!.filter((item) =>
+          nullLabel ? item.LABEL === null : item[column] === params[0],
+        );
+        for (const row of rows) row.LABEL = String(params[nullLabel ? 0 : 1]);
         return result(rows);
       } else if (sql.startsWith('INSERT INTO ')) {
-        const row = { REGION: String(params[0]), LABEL: String(params[1]) };
-        fixtures.txRows!.push(row);
-        return result([row]);
+        const fields = lookup.fields.map(({ id }) => id);
+        const rows = Array.from({ length: params.length / fields.length }, (_, row) =>
+          Object.fromEntries(
+            fields.map((id, i) => [id, params[row * fields.length + i] as ExternalRow[string]]),
+          ),
+        );
+        fixtures.txRows!.push(...rows);
+        return result(rows);
       } else if (sql.startsWith('DELETE FROM ONLY ')) {
         const i = fixtures.txRows!.findIndex((item) => item.REGION === params[0]);
         return result(fixtures.txRows!.splice(i, 1));
@@ -186,8 +204,11 @@ function setup() {
       } else if (sql.startsWith('SELECT ')) {
         const rows = (tx ? (fixtures.txRows ?? fixtures.rows) : fixtures.rows).filter(
           (row) =>
-            !params.length ||
-            params[0] === row[sql.includes('WHERE "LABEL"=') ? 'LABEL' : 'REGION'],
+            (sql.includes('WHERE "LABEL" IS NULL')
+              ? row.LABEL === null
+              : !params.length ||
+                params[0] === row[/WHERE "LABEL"\s*=/.test(sql) ? 'LABEL' : 'REGION']) &&
+            (!sql.includes('NOT ("region code" = $2)') || params[1] !== row.REGION),
         );
         if (sql.startsWith('SELECT COUNT')) return result([{ n: String(rows.length) }]);
         return result(rows);
@@ -269,6 +290,38 @@ test('server-only binding, physical names, parameterized operators, aliases and 
     );
     f.doc.editorSystem!.subDBs[0]!.attributes.Name = 'jdbc:oracle:inert';
     expect(() => externalTarget(f.db, f.doc, f.lookup)).toThrow(/DB方言/);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('R27 shares optional and required mapped candidates per request without sharing the distinct assist projection', () => {
+  const f = setup();
+  try {
+    f.fixtures.exists = true;
+    f.fixtures.rows.push({ REGION: 'NE', LABEL: 'East' }, { REGION: 'NW', LABEL: null });
+    const filter = f.list.filters[0]!;
+    f.list.filters = [
+      filter,
+      { ...filter, options: 'PROMPT_LIST1' },
+      { ...filter, options: 'PROMPT_LIST0' },
+    ];
+    const items = filterPromptLists(f.db, f.doc, f.local, f.list);
+    const values = (index: string) => items[index]!.items.map(({ value }) => value);
+    expect(values('0')).toEqual(['East', 'East']);
+    expect(values('1')).toEqual(['East', 'East', '']);
+    expect(f.calls.map(({ sql }) => sql)).toEqual([
+      'SELECT "LABEL" AS "LABEL" FROM "Lookup Data"."Region Codes" ORDER BY "LABEL" LIMIT 1001',
+      'SELECT DISTINCT "LABEL" AS "LABEL" FROM "Lookup Data"."Region Codes" ORDER BY "LABEL" LIMIT 1001',
+    ]);
+    f.fixtures.rows = [{ REGION: 'SW', LABEL: 'South' }];
+    expect(filterPromptLists(f.db, f.doc, f.local, f.list)['0']?.items).toEqual([
+      { value: 'South', label: 'South' },
+    ]);
+    f.fixtures.rows = Array.from({ length: 1001 }, (_, i) => ({ LABEL: 'Area ' + i }));
+    expect(() => filterPromptLists(f.db, f.doc, f.local, f.list)).toThrow(/1000/);
+    f.fixtures.rows = [{ LABEL: Uint8Array.from([65, 66]) }];
+    expect(() => filterPromptLists(f.db, f.doc, f.local, f.list)).toThrow(/文字列に変換できません/);
   } finally {
     f.dispose();
   }
@@ -358,9 +411,14 @@ test('E08 rejects an external self-cycle and guards local deletes against rows i
     ];
     const local = quoteIdentifier(physicalTable(f.db, f.doc.id, f.local.id));
     f.db.exec(`INSERT INTO ${local} (ID, REGION) VALUES ('EA', 'NW'), ('SW', 'NW')`);
+    f.local.fields.find(({ id }) => id === 'ID')!.size = 4;
     preflightDeleteGraph(f.db, f.doc, f.local);
     expect(() => guardDelete(f.db, f.doc, f.local, { ID: 'EA' })).toThrow(/参照されている/);
     guardDelete(f.db, f.doc, f.local, { ID: 'SW' });
+    expect(f.calls.at(-1)).toMatchObject({
+      sql: expect.stringContaining('WHERE "region code" = $1'),
+      params: ['SW'],
+    });
   } finally {
     f.dispose();
   }
@@ -544,6 +602,60 @@ test('workspace shares named writes, mirrors child cancellation without losing p
     }
     expect(externalPublicationPending(f.db)).toBe(false);
     expect(f.db.prepare('SELECT count(*) AS n FROM xtea_app_history').get()?.n).toBe(4);
+
+    f.fixtures.failPrepare = true;
+    const independentFailure = port.executeIndependent({
+      ...independent,
+      statementId: 'failed-prepare',
+      command: {
+        ...independent.command,
+        input: {
+          ...independent.command.input,
+          sqlText: "UPDATE AVAILABLE SET LABEL='Failed' WHERE REGION='NE'",
+        },
+      },
+    });
+    expect(independentFailure.kind).toBe('failed');
+    expect(f.fixtures.prepared).toBe('');
+    expect(externalPublicationPending(f.db)).toBe(false);
+
+    const nextEpoch = port.borrow(owner);
+    if (nextEpoch.kind !== 'borrowed')
+      throw Error('workspace admission failed after independent rollback');
+    // Independent commits deliberately do not refresh a retained session's image.
+    const refreshed = port.rewind(nextEpoch.borrow);
+    if (refreshed.kind !== 'borrowed') throw Error('workspace refresh failed');
+    const active = refreshed.borrow;
+    expect(active.view.execute(command('UPDATE', ['NE'], { LABEL: 'Uncommitted' }))).toBe(1);
+    expect(
+      active.view.execute({
+        functionId: f.fn.id,
+        input: {
+          ...command('INSERT', []).input,
+          table: f.local.id,
+          values: { ID: 'A2', REGION: 'NE' },
+        },
+      }),
+    ).toBe(1);
+    const failingCommit = {
+      ...owner,
+      use: active,
+      outputIds: [],
+      checkpointId: 'ambiguous',
+      reason: 'explicit' as const,
+    };
+    const failed = port.commit(failingCommit);
+    expect(failed).toMatchObject({
+      kind: 'failed',
+      cause: expect.objectContaining({ message: 'prepare acknowledgement lost' }),
+    });
+    expect(f.fixtures.prepared).toBe('');
+    expect(externalPublicationPending(f.db)).toBe(false);
+    // A rolled-back prepared epoch cannot be retried as a local-only commit.
+    expect(port.commit(failingCommit).kind).toBe('failed');
+    expect(f.db.prepare('SELECT ID FROM ' + local + ' ORDER BY ID').all()).toEqual([{ ID: 'A1' }]);
+    expect(f.db.prepare('SELECT count(*) AS n FROM xtea_app_history').get()?.n).toBe(4);
+    expect(f.fixtures.rows.map(({ LABEL }) => LABEL)).toEqual(["N'orth", "N'orth"]);
   } finally {
     port?.close();
     unbind();
@@ -567,6 +679,8 @@ test('XF000 Session operator commits local and PostgreSQL changes and cancellati
     f.fixtures.exists = true;
     f.local.references = [];
     f.list.filters = [];
+    f.lookup.keys.push({ type: 'SK', fields: ['LABEL'] });
+    f.fixtures.uniqueIndexes = [{ name: 'uq_label', fields: '["LABEL"]', supported: true }];
     const launcher = (id: string, text: string) => ({
       ...newFunction(id, f.local, 'XF000'),
       table: '',
@@ -655,6 +769,149 @@ test('XF000 Session operator commits local and PostgreSQL changes and cancellati
   } finally {
     await store.closeExecutions();
     unbind();
+    f.dispose();
+  }
+});
+
+test('S07 stages one parameterized INSERT for an entire SQL tuple list, preserving exact decimal spelling', async () => {
+  const f = setup();
+  const store = new ProjectStore(join(f.path, 'projects'));
+  store.enableSessionWorkspaceRoots();
+  const project = store.create({ name: 'Exact prices' }).id;
+  const path = join(store.root, project);
+  writeFileSync(
+    join(path, externalConfigFile),
+    JSON.stringify({ [f.doc.id]: { CATALOG: f.config } }),
+    { mode: 0o600 },
+  );
+  const unbind = bindExternalProjectAdapter(path, f.adapter);
+  try {
+    f.fixtures.exists = true;
+    f.local.references = [];
+    f.list.filters = [];
+    f.lookup.fields.push({
+      ...newField('AMOUNT', 'Price'),
+      type: 'DECIMAL',
+      size: 26,
+      scale: 5,
+      attributes: { PhysicalID: 'Price' },
+    });
+    const launcher = (id: string, statement: string, count = 2) => ({
+      ...newFunction(id, f.local, 'XF000'),
+      table: '',
+      fields: [],
+      columns: [],
+      filters: [],
+      scripts: [
+        {
+          id: id + 'Rule',
+          name: id,
+          event: 'execute',
+          phase: '',
+          attributes: {},
+          text: `var op=instance.createTableOperator(${JSON.stringify(statement)});if(op.execute()!==${count})throw Error('row count');instance.commit();`,
+        },
+      ],
+    });
+    f.doc.functions.push(
+      launcher(
+        'WritePrices',
+        `INSERT INTO AVAILABLE (REGION, LABEL, AMOUNT) VALUES ('NW', 'Quoted ''name''', 900719925474099312345.12345), ('NE', NULL, -.25)`,
+      ),
+      launcher('FillPrices', `UPDATE AVAILABLE SET LABEL='Filled' WHERE (LABEL IS NULL)`, 1),
+      launcher(
+        'BadPrices',
+        `INSERT INTO AVAILABLE (REGION, LABEL, AMOUNT) VALUES ('SW', 'No mutation', 1.0), (NULL, NULL, 2.0)`,
+      ),
+    );
+    store.saveApplication(project, 0, f.draft);
+    store.applyApplication(project, 1, f.doc.id);
+    const start = (fn: string) =>
+      store.startExecution(
+        project,
+        fn,
+        { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        'operator',
+      );
+    const committed = await start('WritePrices');
+    expect(committed, committed.error).toMatchObject({ status: 'completed', commits: 1 });
+    const inserts = f.calls.filter(({ sql }) => sql.startsWith('INSERT INTO '));
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0]).toMatchObject({
+      sql: expect.stringContaining(
+        '("region code", "LABEL", "Price") VALUES ($1, $2, $3), ($4, $5, $6) RETURNING',
+      ),
+      params: ['NW', "Quoted 'name'", '900719925474099312345.12345', 'NE', null, '-0.25000'],
+    });
+    expect(await start('FillPrices')).toMatchObject({ status: 'completed', commits: 1 });
+    expect(f.fixtures.rows.find(({ REGION }) => REGION === 'NE')?.LABEL).toBe('Filled');
+    expect(f.calls.find(({ sql }) => sql.startsWith('UPDATE ONLY '))).toMatchObject({
+      sql: expect.stringContaining('WHERE "LABEL" IS NULL RETURNING'),
+      params: ['Filled'],
+    });
+    const before = f.calls.length;
+    expect((await start('BadPrices')).status).not.toBe('completed');
+    expect(f.calls.slice(before).some(({ sql }) => /^(BEGIN|INSERT INTO )/.test(sql))).toBe(false);
+    expect(f.fixtures.rows).toHaveLength(3);
+  } finally {
+    await store.closeExecutions();
+    unbind();
+    f.dispose();
+  }
+});
+
+test('S08 checks a mapped alternate key for insert and update, excluding only the current physical primary key', () => {
+  const f = setup();
+  try {
+    f.fixtures.exists = true;
+    f.fixtures.rows.push({ REGION: 'NW', LABEL: 'West' });
+    f.lookup.keys.push({ type: 'SK', fields: ['LABEL'] });
+    const values = { REGION: 'EA', LABEL: 'East' };
+    expect(() => validateUniqueKeys(f.db, f.doc, f.lookup, { ...values, REGION: 'NE' })).toThrow(
+      /キーが重複/,
+    );
+    expect(() => validateUniqueKeys(f.db, f.doc, f.lookup, values, values)).not.toThrow();
+    expect(() =>
+      validateUniqueKeys(f.db, f.doc, f.lookup, { ...values, LABEL: 'West' }, values),
+    ).toThrow(/キーが重複/);
+    expect(f.calls.at(-1)).toMatchObject({
+      sql: expect.stringContaining('WHERE "LABEL" = $1 AND NOT ("region code" = $2)'),
+      params: ['West', 'EA'],
+    });
+  } finally {
+    f.dispose();
+  }
+});
+
+test('O02 creates simple unique secondary keys; existing layouts must match without DDL or an active revision change', () => {
+  const f = setup();
+  try {
+    f.lookup.keys.push({ type: 'SK', fields: ['LABEL', 'REGION'] });
+    const plan = () => inspectExternalSchema(externalTarget(f.db, f.doc, f.lookup)!);
+    expect(plan().statements[0]).toContain('UNIQUE ("LABEL", "region code")');
+    const index = { name: 'uq_area', fields: '["LABEL", "region code"]', supported: true };
+    f.fixtures.uniqueIndexes = [index];
+    saveApplication(f.db, f.draft, 0, f.draft);
+    applyApplication(f.db, f.draft, 1, f.doc.id, f.path);
+    expect(f.calls.find(({ sql }) => sql.startsWith('CREATE TABLE'))).toMatchObject({
+      sql: expect.stringContaining('UNIQUE ("LABEL", "region code")'),
+      tx: expect.any(String),
+    });
+    const initial = plan();
+    expect(initial.errors).toEqual([]);
+    const active = applicationState(f.db, f.draft).activeRevision;
+    f.fixtures.uniqueIndexes = [{ ...index, supported: false }];
+    expect(plan().fingerprint).not.toBe(initial.fingerprint);
+    expect(plan().errors.join()).toContain('物理副キー');
+    const before = f.calls.length;
+    expect(() => applyApplication(f.db, f.draft, 1, f.doc.id, f.path)).toThrow(/物理副キー/);
+    expect(applicationState(f.db, f.draft).activeRevision).toBe(active);
+    expect(
+      f.calls
+        .slice(before)
+        .some(({ sql }) => /^(CREATE TABLE|ALTER TABLE|PREPARE TRANSACTION)/.test(sql)),
+    ).toBe(false);
+  } finally {
     f.dispose();
   }
 });

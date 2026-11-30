@@ -1254,6 +1254,10 @@ export class WorkspaceImage {
     this.#external?.prepare(main);
   }
 
+  abortExternalPreparation(main: DatabaseSync) {
+    this.#external?.abortPreparation(main);
+  }
+
   get externalPrepared() {
     return this.#external?.prepared ?? false;
   }

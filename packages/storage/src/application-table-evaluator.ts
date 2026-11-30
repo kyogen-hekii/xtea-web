@@ -715,8 +715,13 @@ export class TableEvaluators {
           'TableEvaluator: PostgreSQL更新には共有取引と書込可能で採番・更新カウンターを使用しない表が必要です。',
         );
       const schema = inspectExternalSchema(target);
-      if (schema.errors.length || schema.statements.length || schema.unmanagedColumns)
-        return externalFailure('TableEvaluator: PostgreSQL更新の物理表を確認してください。');
+      if (
+        !schema.safeForWrite ||
+        schema.errors.length ||
+        schema.statements.length ||
+        schema.unmanagedColumns
+      )
+        return externalFailure('TableEvaluator: PostgreSQL更新の物理表とキーを確認してください。');
     } else assertMainWrite(this.db, this.document.id, table, 'TableEvaluator');
     if (kind === 'delete') preflightDeleteGraph(this.db, this.document, table);
     if (!this.db.isTransaction)

@@ -68,6 +68,67 @@ test('owner sees distinct dialect/binding states and an unassigned publish error
   }
 });
 
+test('an unsupported PostgreSQL secondary-key change blocks Apply but keeps the saved draft', async ({
+  page,
+}) => {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'External keys' } })
+  ).json();
+  const path = '/api/projects/' + project.id;
+  const doc = newDocument('runtime', 'CatalogKeys', 'Catalog keys');
+  const table = newTable('CONTACT', 'Contacts');
+  table.attributes = { DB: 'DIRECTORY', ModuleID: 'Contact directory' };
+  table.fields = [{ ...newField('ID', 'ID'), nullable: false }, newField('EMAIL', 'Email')];
+  table.keys = [
+    { type: 'PK', fields: ['ID'] },
+    { type: 'SK', fields: ['EMAIL'] },
+  ];
+  doc.tables = [table];
+  doc.editorSystem!.subDBs = [
+    { id: 'DIRECTORY', attributes: { ID: 'DIRECTORY', Name: 'jdbc:postgresql:' } },
+  ];
+  doc.functions = [newFunction('BrowseContacts', table, 'XF100')];
+  const saved = await page.request.put(path + '/application', {
+    data: { revision: 0, definition: { formatVersion: 2, documents: [doc], mappings: [] } },
+  });
+  expect(saved.ok(), await saved.text()).toBe(true);
+  // Stub only the catalog-derived plan DTO; storage tests exercise the planner itself.
+  await page.route('**' + path + '/application/plan/CatalogKeys', (route) =>
+    route.fulfill({
+      json: {
+        revision: 1,
+        documentId: doc.id,
+        planToken: 'inspected',
+        definitionChanges: [],
+        issues: [],
+        blockingIssues: [],
+        changes: [
+          {
+            table: table.id,
+            name: table.name,
+            action: 'reuse',
+            additions: [],
+            differences: ['PostgreSQL: Contact directory'],
+            errors: ['PostgreSQLの物理副キーが定義と異なります。'],
+            destructive: false,
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto('/#/projects/' + project.id + '/editor');
+  await page.getByRole('button', { name: '実行に適用', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '実行への適用内容' });
+  await expect(dialog).toContainText('PostgreSQLの物理副キーが定義と異なります。');
+  await expect(dialog.getByRole('button', { name: 'バックアップして適用' })).toBeDisabled();
+  const state = await (await page.request.get(path + '/application')).json();
+  expect(state.activeRevision).toBeNull();
+  expect(state.definition.documents[0].tables[0].keys).toContainEqual({
+    type: 'SK',
+    fields: ['EMAIL'],
+  });
+});
+
 test('a PostgreSQL repair suggestion changes only the draft and requires a new preview', async ({
   page,
 }) => {

@@ -605,6 +605,11 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
     } catch (error) {
       if (error instanceof DependencyConflict)
         return { kind: 'merge-conflict', checkpoint, epoch: use.epoch, reason: error.message };
+      try {
+        state.image!.abortExternalPreparation(this.#main);
+      } catch (recoveryError) {
+        return failed(recoveryError);
+      }
       return failed(error);
     }
   }
@@ -700,6 +705,7 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
     // This connection owns its transaction and authorization for exactly this statement.
     let db: DatabaseSync | undefined;
     let external: ExternalOperatorEpoch | undefined;
+    let committed = false;
     try {
       db = new DatabaseSync(sqlitePath(this.path), { timeout: 5000 });
       const connection = db;
@@ -781,6 +787,7 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
         if (external) command.authorizePersistence?.();
         return { kind: 'executed', result, receipt } as const;
       });
+      committed = true;
       if (external?.prepared) recoverExternalPublication(connection);
       if (
         execution.kind === 'executed' &&
@@ -793,6 +800,13 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       }
       return execution;
     } catch (error) {
+      if (external && db && !committed) {
+        try {
+          external.abortPreparation(db);
+        } catch (recoveryError) {
+          return failed(recoveryError);
+        }
+      }
       if (error instanceof IndependentNativeException)
         return { kind: 'native-exception', error: error.error };
       return failed(error);

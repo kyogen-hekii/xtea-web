@@ -8957,6 +8957,11 @@
       ],
       "change": "Server-side PostgreSQL adapter and external database support; no verbatim original code."
     },
+    "packages/storage/src/external-write-sql.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Instance.HTML", "driver/help/Session.HTML"],
+      "change": "Bound PostgreSQL TableOperator SQL subset using shared guest token admission; no verbatim source."
+    },
     "packages/storage/src/subdb-column-mapping.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/src/xeadDriver/XFTableOperator.java"],

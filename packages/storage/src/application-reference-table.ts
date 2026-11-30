@@ -159,6 +159,7 @@ export function externalReferenceRows(
     ...fields,
     ...(options.requested ?? []),
     ...(options.keys?.map(([id]) => id) ?? []),
+    ...(options.excludeKey?.map(([id]) => id) ?? []),
     ...(options.order?.map(({ field }) => field) ?? []),
   ]);
   const predicate = options.predicate;

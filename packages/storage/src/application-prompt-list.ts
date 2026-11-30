@@ -32,6 +32,9 @@ export function filterPromptLists(
   fn: ModelFunction,
 ): PromptListMap {
   const result: PromptListMap = {};
+  // Identical PostgreSQL projections in one request share one candidate read.
+  // LIST0 still has its own DISTINCT semantics, separate from LIST1/2.
+  const remoteChoices = new Map<string, { value: unknown }[]>();
   fn.filters.forEach((filter, index) => {
     const resolved = sourceField(document, table, filter.source);
     if (!resolved) fail('候補の検索項目がありません: ' + filter.source);
@@ -66,14 +69,25 @@ export function filterPromptLists(
       if (definition.mode !== 'assist' && (qualifier === table.id || !resolved.reference))
         fail('PROMPT_LIST1/2には参照項目、KUBUNまたはVALUESを指定してください: ' + filter.source);
       assertRuntimeReadFields(db, document, resolved.table, [resolved.field.id]);
-      const external = externalReferenceRows(db, document, resolved.table, {
-        fields: [resolved.field.id],
-        order: [{ field: resolved.field.id }],
-        distinct: definition.mode === 'assist',
-        limit: 1001,
-      });
+      const distinct = definition.mode === 'assist';
+      const remoteKey = JSON.stringify([resolved.table.id, resolved.field.id, distinct]);
+      let external = remoteChoices.get(remoteKey);
+      if (!external) {
+        external = externalReferenceRows(db, document, resolved.table, {
+          fields: [resolved.field.id],
+          order: [{ field: resolved.field.id }],
+          distinct,
+          limit: 1001,
+        })?.map((row) => {
+          const value = row[resolved.field.id];
+          if (value === undefined || value instanceof Uint8Array)
+            fail('候補一覧の外部DB項目を文字列に変換できません: ' + filter.source);
+          return { value };
+        });
+        if (external) remoteChoices.set(remoteKey, external);
+      }
       const rows =
-        external?.map((row) => ({ value: row[resolved.field.id] })) ??
+        external ??
         (() => {
           registerQueryFunctions(db);
           const column = quote(resolved.field.id);

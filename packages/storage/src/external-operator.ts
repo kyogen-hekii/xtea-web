@@ -18,12 +18,8 @@ import {
 } from './external-database';
 import { assertRuntimeReadFields, runtimeTableFields } from './application-reference-table';
 import { bindQueryValue } from './application-sql';
-import {
-  operatorInputLimit,
-  withGuestOperatorSql,
-  type SqlNode,
-} from './application-operator-input';
-import { parseOperatorWrite, preflightWriteExpressions } from './application-operator-write-sql';
+import { operatorInputLimit } from './application-operator-input';
+import { lowerExternalWrite } from './external-write-sql';
 import type { OperatorRequest } from './application-table-operator';
 import { boundValue } from './application-record-values';
 import { terminalHostError } from './errors';
@@ -32,6 +28,7 @@ import {
   assertExternalPublicationSettled,
   logExternalIntent,
   prepareExternalDecision,
+  recoverExternalPublication,
 } from './external-publication';
 
 /** Named, bound TableOperator only. Raw text still belongs to the local SQL compiler. */
@@ -152,133 +149,6 @@ function wireRow(row: ReturnType<typeof externalQuery>['rows'][number]) {
   );
 }
 
-/** Lower a deliberately small raw-write AST to the same bound named request.
- * Authored text never reaches PostgreSQL. The constructor's logical table remains
- * the authorization boundary; physical or cross-database aliases aren't accepted. */
-export function lowerExternalWrite(
-  input: OperatorRequest,
-  target: ExternalTarget,
-): OperatorRequest {
-  if (!input.sqlText) return input;
-  const text = input.sqlText;
-  const operation = input.operation.toLowerCase();
-  const unsupported = (): never =>
-    externalFailure(
-      'TableOperator SQL: PostgreSQL更新は単一の論理表、定数の設定とAND等値条件のみ対応しています。',
-    );
-  const idOf = (value: unknown) => {
-    if (typeof value !== 'string') return unsupported();
-    const matches = target.table.fields.filter(
-      (field) => !field.virtual && field.id.toUpperCase() === value.toUpperCase(),
-    );
-    if (matches.length !== 1) return unsupported();
-    return matches[0]!.id;
-  };
-  const literal = (node: SqlNode): string | null => {
-    if (node.type === 'null') return null;
-    if (node.type === 'single_quote_string') return String(node.value).replaceAll("''", "'");
-    if (node.type === 'number' && Number.isSafeInteger(node.value)) return String(node.value);
-    if (node.type === 'bigint' && /^-?\d+$/.test(String(node.value))) return String(node.value);
-    return unsupported();
-  };
-  return withGuestOperatorSql(
-    { kind: 'write', text },
-    (tokens) => {
-      const words = tokens.map(({ text }) => text.toUpperCase());
-      if (
-        words[0] !== operation.toUpperCase() ||
-        (operation === 'insert' && words[1] !== 'INTO') ||
-        (operation === 'delete' && words[1] !== 'FROM')
-      )
-        return unsupported();
-      return parseOperatorWrite(text, operation, unsupported);
-    },
-    preflightWriteExpressions,
-    (ast) => {
-      const relation = ast.table?.[0];
-      if (
-        ast.table?.length !== 1 ||
-        !relation ||
-        relation.db ||
-        relation.as ||
-        relation.table?.toUpperCase() !== target.table.id.toUpperCase() ||
-        ast.with ||
-        ast.returning ||
-        ast.orderby ||
-        ast.limit ||
-        ast.on_duplicate_update ||
-        ast.partition ||
-        (operation === 'delete' &&
-          (ast.from?.length !== 1 ||
-            ast.from[0].db ||
-            ast.from[0].as ||
-            ast.from[0].table !== relation.table))
-      )
-        return unsupported();
-      const keys: OperatorRequest['keys'] = [];
-      const values = new Map<string, string | null>();
-      function condition(node: SqlNode) {
-        if (node.type !== 'binary_expr') return unsupported();
-        if (node.operator === 'AND') {
-          condition(node.left);
-          condition(node.right);
-        } else {
-          if (
-            node.operator !== '=' ||
-            node.left?.type !== 'column_ref' ||
-            node.left.table ||
-            node.left.collate
-          )
-            return unsupported();
-          keys.push({
-            field: idOf(node.left.column),
-            value: literal(node.right),
-            prefix: keys.length ? 'AND' : '',
-            postfix: '',
-          });
-        }
-      }
-      const assign = (name: unknown, node: SqlNode) => {
-        const id = idOf(name);
-        if (values.has(id)) return unsupported();
-        values.set(id, literal(node));
-      };
-      if (operation === 'insert') {
-        const tuple = ast.values?.values?.[0];
-        if (
-          ast.where ||
-          ast.values?.type !== 'values' ||
-          ast.values.values.length !== 1 ||
-          tuple?.type !== 'expr_list' ||
-          !Array.isArray(ast.columns) ||
-          ast.columns.length !== tuple.value.length
-        )
-          return unsupported();
-        ast.columns.forEach((name: unknown, i: number) => assign(name, tuple.value[i]));
-      } else {
-        if (!ast.where) return unsupported();
-        condition(ast.where);
-        if (operation === 'update') {
-          if (!Array.isArray(ast.set) || !ast.set.length) return unsupported();
-          for (const change of ast.set) {
-            if (change.table) return unsupported();
-            assign(change.column, change.value);
-          }
-        }
-      }
-      return {
-        operation,
-        table: target.table.id,
-        keys,
-        values: Object.fromEntries(values),
-        order: '',
-        fields: '',
-        distinct: false,
-      };
-    },
-  );
-}
-
 const audit = 'INSERT INTO xtea_app_history VALUES (?, ?, ?, ?, ?, ?, ?)';
 const version =
   'INSERT INTO xtea_app_versions VALUES (?, ?, ?, ?) ON CONFLICT(document,table_id,record_key) DO UPDATE SET token=excluded.token';
@@ -289,6 +159,7 @@ export class ExternalOperatorEpoch {
   #active?: { target: ExternalTarget; gid: string; detach: () => void };
   #validated = new Set<string>();
   #prepared = false;
+  #intentLogged = false;
   #changed = 0;
 
   constructor(
@@ -312,13 +183,16 @@ export class ExternalOperatorEpoch {
     evaluator = false,
   ) {
     try {
+      const { request, inserts } = lowerExternalWrite(input, target);
       return this.#write(
         target,
-        lowerExternalWrite(input, target),
+        request,
         functionId,
         literalValues || !!input.sqlText,
         expected,
         evaluator,
+        !!input.sqlText,
+        inserts,
       );
     } catch (error) {
       throw terminalHostError(error);
@@ -332,6 +206,8 @@ export class ExternalOperatorEpoch {
     literalValues: boolean,
     expected: RecordValues | undefined,
     evaluator: boolean,
+    rawSql: boolean,
+    inserts?: Record<string, string | null>[],
   ) {
     const { table } = target;
     const tableKey = primaryKey(table);
@@ -358,15 +234,17 @@ export class ExternalOperatorEpoch {
           this.document.tables.some((from) =>
             from.references.some((ref) => ref.target === table.id),
           ))) ||
-      table.attributes.UpdateCounter !== '*NONE'
+      table.attributes.UpdateCounter !== '*NONE' ||
+      ['T', 'true'].includes(table.attributes.NoUpdate ?? '')
     )
       return externalFailure(
         'TableOperator: PostgreSQL更新には他表参照のない主キー付きテーブルと UpdateCounter=*NONE が必要です。',
       );
-    if (!this.db.isTransaction || this.#prepared)
+    if (!this.db.isTransaction || this.#intentLogged)
       return externalFailure('TableOperator: PostgreSQL更新に実行中の取引が必要です。');
     const fields = table.fields.filter((field) => !field.virtual);
     const values = Object.entries(input.values ?? {});
+    const insertRows = operation === 'insert' ? (inserts ?? [Object.fromEntries(values)]) : [];
     operatorInputLimit('keys', input.keys.length);
     operatorInputLimit('values', values.length);
     const find = (id: string): ModelField =>
@@ -385,6 +263,14 @@ export class ExternalOperatorEpoch {
         ? str.slice(1, -1).replaceAll("''", "'")
         : str;
     };
+    const parameter = (id: string, raw: string | number | boolean | null) => {
+      const value = normalize(raw);
+      // In raw SQL the exact literal need not spell all scale digits. Use the
+      // shared decimal binder for zero padding; it still rejects any rounding.
+      return rawSql && value !== null && find(id).type === 'DECIMAL'
+        ? bindQueryValue(find(id), value)
+        : boundValue(table, id, value);
+    };
     const params: SQLInputValue[] = [];
     const ids = new Set<string>();
     const where = input.keys
@@ -394,22 +280,22 @@ export class ExternalOperatorEpoch {
           key.postfix.trim() ||
           key.prefix.trim().toUpperCase() !== (i ? 'AND' : '') ||
           ids.has(id) ||
-          key.value === null
+          (key.value === null && !rawSql)
         )
           return externalFailure(
             'TableOperator: PostgreSQL更新条件は重複しない物理項目のAND等値のみ対応しています。',
           );
         find(id);
         ids.add(id);
-        return (
-          pgColumn(table, id) + '=$' + params.push(boundValue(table, id, normalize(key.value)))
-        );
+        const column = pgColumn(table, id);
+        return key.value === null
+          ? column + ' IS NULL'
+          : column + '=$' + params.push(parameter(id, key.value));
       })
       .join(' AND ');
     if (
       operation === 'insert'
-        ? ids.size ||
-          tableKey.some((id) => !values.some(([name, value]) => name === id && value != null))
+        ? ids.size || insertRows.some((row) => tableKey.some((id) => row[id] == null))
         : !ids.size ||
           (evaluator && (ids.size !== tableKey.length || tableKey.some((id) => !ids.has(id))))
     )
@@ -423,11 +309,18 @@ export class ExternalOperatorEpoch {
         : !values.length || (operation === 'update' && values.some(([id]) => tableKey.includes(id)))
     )
       return externalFailure('TableOperator: PostgreSQL更新値が不正です（主キーの変更は未対応）。');
-    const columns = values.map(([id, raw]) => {
+    const columns = values.map(([id]) => {
       find(id);
-      const bind = '$' + params.push(boundValue(table, id, normalize(raw)));
-      return { name: pgColumn(table, id), bind };
+      return pgColumn(table, id);
     });
+    const bind = (id: string, raw: string | number | boolean | null) =>
+      '$' + params.push(parameter(id, raw));
+    // Validate and bind every tuple before acquiring a remote transaction.
+    const tuples = insertRows.map(
+      (row) => '(' + values.map(([id]) => bind(id, row[id]!)).join(', ') + ')',
+    );
+    const assignments =
+      operation === 'update' ? values.map(([id, raw], i) => columns[i] + '=' + bind(id, raw)) : [];
     if (this.#active && this.#active.target.id !== target.id)
       return externalFailure('TableOperator: 共有取引に更新で参加できるPostgreSQL接続は1件です。');
     if (!this.#active) {
@@ -441,15 +334,9 @@ export class ExternalOperatorEpoch {
     const remote = externalTarget(this.db, this.document, table)!;
     if (!this.#validated.has(table.id)) {
       externalQuery(remote, 'LOCK TABLE ONLY ' + remote.from + ' IN ROW EXCLUSIVE MODE');
-      const supported = externalQuery(
-        remote,
-        `SELECT relkind='r' AND NOT (relhastriggers OR relhasrules OR relrowsecurity OR relhassubclass OR relispartition) AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid=c.oid) AS ok
-        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$1 AND c.relname=$2`,
-        [remote.connection.schema, remote.name],
-      ).rows[0];
       const schema = inspectExternalSchema(remote);
       if (
-        !supported?.ok ||
+        !schema.safeForWrite ||
         schema.unmanagedColumns ||
         schema.statements.length ||
         schema.errors.length
@@ -486,24 +373,13 @@ export class ExternalOperatorEpoch {
       return 0;
     const sql =
       operation === 'insert'
-        ? 'INSERT INTO ' +
-          remote.from +
-          ' (' +
-          columns.map(({ name }) => name).join(', ') +
-          ') VALUES (' +
-          columns.map(({ bind }) => bind).join(', ') +
-          ')'
+        ? 'INSERT INTO ' + remote.from + ' (' + columns.join(', ') + ') VALUES ' + tuples.join(', ')
         : operation === 'update'
-          ? 'UPDATE ONLY ' +
-            remote.from +
-            ' SET ' +
-            columns.map(({ name, bind }) => name + '=' + bind).join(', ') +
-            ' WHERE ' +
-            where
+          ? 'UPDATE ONLY ' + remote.from + ' SET ' + assignments.join(', ') + ' WHERE ' + where
           : 'DELETE FROM ONLY ' + remote.from + ' WHERE ' + where;
     const result = externalQuery(remote, sql + ' RETURNING ' + layout, params);
     if (
-      result.count !== (operation === 'insert' ? 1 : before.length) ||
+      result.count !== (operation === 'insert' ? insertRows.length : before.length) ||
       result.rows.length !== result.count
     )
       return externalFailure('TableOperator: PostgreSQL更新結果が不正です。');
@@ -549,13 +425,23 @@ export class ExternalOperatorEpoch {
   }
 
   prepare(main: DatabaseSync) {
+    if (this.#intentLogged) externalFailure('外部DB取引を再準備できません。', 409);
     const active = this.#active;
     if (!active || !this.#changed) return;
     assertExternalPublicationSettled(main);
     logExternalIntent(main, this.document.id, active.target, active.gid);
+    this.#intentLogged = true;
     prepareExternalDecision(main, active.target, active.gid);
     this.#prepared = true;
     active.detach();
+  }
+
+  /** Only after the SQLite transaction has unwound. An ambiguous PREPARE is
+   * resolved against the durable receipt, not the adapter error. */
+  abortPreparation(main: DatabaseSync) {
+    if (!this.#intentLogged) return;
+    this.close();
+    recoverExternalPublication(main, this.document);
   }
 
   close() {

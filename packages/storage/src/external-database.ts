@@ -249,6 +249,7 @@ export function externalRows(
   options: {
     fields: readonly string[];
     keys?: readonly (readonly [string, SQLInputValue])[];
+    excludeKey?: readonly (readonly [string, SQLInputValue])[];
     order?: readonly { field: string; descending?: boolean }[];
     distinct?: boolean;
     limit: number;
@@ -256,10 +257,11 @@ export function externalRows(
 ) {
   const { fields, keys = [], order = [] } = options;
   const args: SQLInputValue[] = [];
-  const where = keys.map(
-    ([field, value]) =>
-      pgColumn(target.table, field) + (value === null ? ' IS NULL' : ' = $' + args.push(value)),
-  );
+  const equality = ([field, value]: readonly [string, SQLInputValue]) =>
+    pgColumn(target.table, field) + (value === null ? ' IS NULL' : ' = $' + args.push(value));
+  const where = keys.map(equality);
+  if (options.excludeKey?.length)
+    where.push('NOT (' + options.excludeKey.map(equality).join(' AND ') + ')');
   const projection = fields.map((id) => pgColumn(target.table, id) + ' AS ' + pgIdentifier(id));
   const sql =
     'SELECT ' +

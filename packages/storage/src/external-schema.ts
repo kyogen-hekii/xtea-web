@@ -72,9 +72,14 @@ export type ExternalSchemaPlan = {
   fingerprint: string;
   unmanagedColumns: boolean;
   existing: boolean;
+  safeForWrite: boolean;
   destructive: boolean;
   repairs: { field: string; size?: number; nullable?: boolean }[];
-  catalog: { columns: ReturnType<typeof externalQuery>['rows']; primaryKey: unknown[] };
+  catalog: {
+    columns: ReturnType<typeof externalQuery>['rows'];
+    primaryKey: unknown[];
+    uniqueIndexes: ReturnType<typeof externalQuery>['rows'];
+  };
 };
 
 /** Catalog only: no table scan, DDL, data conversion, or session SQL. */
@@ -120,6 +125,32 @@ export function inspectExternalSchema(
         schemaParams,
       ).rows.map((key) => key.name)
     : [];
+  // `to_jsonb(i)` keeps the feature test compatible with PG12–14, whose
+  // pg_index catalog has no indnullsnotdistinct column.
+  const uniqueIndexes = relations.length
+    ? externalQuery(
+        target,
+        `SELECT idx.relname AS name,
+      CAST(pg_catalog.json_agg(a.attname ORDER BY x.position) AS text) AS fields,
+      (i.indisvalid AND i.indisready AND i.indimmediate AND i.indpred IS NULL
+        AND i.indexprs IS NULL AND NOT COALESCE((pg_catalog.to_jsonb(i)->>'indnullsnotdistinct')::boolean, false)
+        AND pg_catalog.bool_and(COALESCE(o.opcdefault AND am.amname='btree'
+          AND i.indcollation[(x.position-1)::integer]=a.attcollation, false))) AS supported
+    FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid=i.indrelid
+    JOIN pg_catalog.pg_class idx ON idx.oid=i.indexrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+    CROSS JOIN LATERAL pg_catalog.unnest(i.indkey) WITH ORDINALITY AS x(attnum, position)
+    LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attnum=x.attnum
+    LEFT JOIN pg_catalog.pg_opclass o ON o.oid=i.indclass[(x.position-1)::integer]
+    LEFT JOIN pg_catalog.pg_am am ON am.oid=o.opcmethod
+    WHERE n.nspname=$1 AND c.relname=$2 AND i.indisunique AND NOT i.indisprimary
+      AND x.position<=i.indnkeyatts
+    GROUP BY i.indexrelid, idx.relname, i.indisvalid, i.indisready, i.indimmediate,
+      (i.indpred IS NULL), (i.indexprs IS NULL), (pg_catalog.to_jsonb(i)->>'indnullsnotdistinct')
+    ORDER BY idx.relname`,
+        schemaParams,
+      ).rows
+    : [];
   const plan: ExternalSchemaPlan = {
     target,
     additions: [],
@@ -127,9 +158,10 @@ export function inspectExternalSchema(
     differences: ['PostgreSQL: ' + target.from],
     errors: [],
     existing: !!relations.length,
+    safeForWrite: relations[0]?.kind === 'r' && relations[0]?.safe_alter === true,
     destructive: false,
     repairs: [],
-    catalog: { columns, primaryKey: keys },
+    catalog: { columns, primaryKey: keys, uniqueIndexes },
     unmanagedColumns: columns.some(
       (column) => !fields.some((field) => physicalId(field) === column.name),
     ),
@@ -146,6 +178,7 @@ export function inspectExternalSchema(
           relations,
           columns,
           keys,
+          uniqueIndexes,
         ]),
       )
       .digest('hex'),
@@ -160,8 +193,16 @@ export function inspectExternalSchema(
     plan.errors.push('PostgreSQLの改名は未対応です。');
   if (new Set(fields.map(physicalId)).size !== fields.length)
     plan.errors.push('物理項目名が重複しています。');
-  if (table.keys.some((key) => !['PK', 'FK'].includes(key.type)))
-    plan.errors.push('PostgreSQLの副キーDDLは未対応です。');
+  if (table.keys.some((key) => !['PK', 'FK', 'SK'].includes(key.type)))
+    plan.errors.push('PostgreSQLの非一意副索引DDLは未対応です。');
+  const secondary = table.keys.filter(({ type }) => type === 'SK');
+  const validKey = ({ fields: ids }: (typeof secondary)[number]) =>
+    ids.length > 0 &&
+    new Set(ids).size === ids.length &&
+    ids.every((id) => fields.some((field) => field.id === id));
+  if (!secondary.every(validKey))
+    plan.errors.push('PostgreSQLの副キーは重複しない物理項目で指定してください。');
+  const keyColumns = (key: string[]) => key.map((id) => pgColumn(table, id)).join(', ');
   for (const [index, field] of fields.entries()) {
     pgIdentifier(physicalId(field));
     pgIdentifier(field.id);
@@ -178,7 +219,11 @@ export function inspectExternalSchema(
     plan.differences.push('物理テーブルがありません。');
     if (connection.writable && !plan.errors.length)
       plan.statements.push(
-        `CREATE TABLE ${target.from} (${[...fields.map(declaration), 'PRIMARY KEY (' + pk.map((id) => pgColumn(table, id)).join(', ') + ')'].join(', ')})`,
+        `CREATE TABLE ${target.from} (${[
+          ...fields.map(declaration),
+          'PRIMARY KEY (' + keyColumns(pk) + ')',
+          ...secondary.map(({ fields }) => 'UNIQUE (' + keyColumns(fields) + ')'),
+        ].join(', ')})`,
       );
     else if (!connection.writable) plan.errors.push('読取専用の接続にはテーブルを作成できません。');
     return plan;
@@ -187,6 +232,20 @@ export function inspectExternalSchema(
   const physicalKeys = pk.map((id) => physicalId(fields.find((field) => field.id === id)!));
   if (JSON.stringify(keys) !== JSON.stringify(physicalKeys))
     plan.errors.push('物理主キーの項目または順序が定義と異なります。');
+  if (secondary.every(validKey)) {
+    const declared = secondary
+      .map(({ fields: ids }) =>
+        JSON.stringify(ids.map((id) => physicalId(fields.find((field) => field.id === id)!))),
+      )
+      .sort();
+    const actual = uniqueIndexes.map(({ fields, supported }) =>
+      supported === true && typeof fields === 'string' ? JSON.stringify(JSON.parse(fields)) : null,
+    );
+    if (JSON.stringify(declared) !== JSON.stringify(actual.sort()))
+      plan.errors.push(
+        'PostgreSQLの物理副キーが定義と異なります。既存表の副キー追加・変更・削除、部分・式・遅延一意索引は未対応です。',
+      );
+  }
   const managed =
     previous &&
     previous.attributes.DB === table.attributes.DB &&

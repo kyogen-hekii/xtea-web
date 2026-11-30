@@ -226,14 +226,13 @@ export function validateUniqueKeys(
       ...(exclude?.params ?? []),
     ];
     const predicate = ' WHERE ' + where + (exclude ? ' AND NOT (' + exclude.sql + ')' : '');
-    // External mutable schema only admits the declared PK, and persisted PKs are immutable.
-    if (external && key.type !== 'PK')
-      externalFailure(table.id + ': PostgreSQLの副キー検査は未対応です。');
     const duplicate = external
-      ? !before &&
-        externalReferenceRows(db, document, table, {
+      ? externalReferenceRows(db, document, table, {
           fields: [],
           keys: key.fields.map((id, i) => [id, params[i]!]),
+          excludeKey: exclude
+            ? primaryKey(table).map((id, i) => [id, exclude.params[i]!])
+            : undefined,
           limit: 1,
         })?.[0]
       : withWorkspaceReadDependency(db, table, predicate, params, () =>
@@ -652,8 +651,38 @@ export function guardDelete(
             : [source],
       ),
     );
+    // A single directly mapped incoming reference can use its bound key
+    // instead of scanning the entire external table. Keep the ordered scan for
+    // chains, cross-type mappings and any case that needs alias resolution.
+    const direct =
+      from.attributes.DB &&
+      externalDialect(document, from.attributes.DB) === 'postgresql' &&
+      !hasSQLiteSubDbBinding(db, document.id, from.attributes.DB) &&
+      from.references.length === 1
+        ? from.references[0]
+        : undefined;
+    const incomingKeys = direct?.targetFields.length ? direct.targetFields : primaryKey(table);
+    const keys = direct?.fields.map((source, i) => {
+      const id = source.startsWith(from.id + '.') ? source.slice(from.id.length + 1) : source;
+      const field = from.fields.find((item) => item.id === id && !item.virtual);
+      const target = table.fields.find((item) => item.id === incomingKeys[i] && !item.virtual);
+      if (
+        !field ||
+        !target ||
+        field.type !== target.type ||
+        !['CHAR', 'VARCHAR', 'SMALLINT', 'INTEGER', 'BIGINT'].includes(field.type) ||
+        (['CHAR', 'VARCHAR'].includes(field.type) && field.size !== target.size) ||
+        values[target.id] == null
+      )
+        return null;
+      return [id, boundValue(table, target.id, values[target.id]!)] as const;
+    });
     const remote = externalReferenceRows(db, document, from, {
       requested: primarySources,
+      keys:
+        keys?.length === incomingKeys.length && keys.every((key) => key !== null)
+          ? keys
+          : undefined,
       limit: 10001,
     });
     if (remote && remote.length > 10000)

@@ -106,6 +106,10 @@ async function run(request: Request): Promise<ExternalResult> {
       query.once('end', (output) => {
         if (length > budget || Array.isArray(output))
           reject(Object.assign(new Error(), { code: '54000' }));
+        // PostgreSQL can answer PREPARE in an aborted transaction with a
+        // successful ROLLBACK command tag. That is not a durable participant.
+        else if (sql.startsWith('PREPARE TRANSACTION ') && output.command !== 'PREPARE')
+          reject(Object.assign(new Error(), { code: '25P02' }));
         else resolve({ rows, count: output.rowCount ?? 0 });
       });
       client.query(query);
