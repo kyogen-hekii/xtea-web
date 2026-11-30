@@ -1,6 +1,7 @@
 import { expect, test } from './support/owner-test';
 import { fieldEditorSummaries } from './support/modeler-fields';
 import { chooseFiles, reloadSettled, settled } from './support/settle';
+import type { XmlNode } from '@xtea/model';
 
 /**
  * M08 項目の並替。上下ボタンは項目ID（FIELD_2等）をaria-labelに持つため、
@@ -117,6 +118,10 @@ test('imported design model: shows SortKey order without applying a database and
   // 設計専用モデルなので「実行に適用」は不要。このままModelerで開ける。
   await page.locator('.table-selector button').filter({ hasText: '部門' }).click();
   await expect(page.getByLabel('テーブル名', { exact: true })).toHaveValue('部門');
+  const initial = await (
+    await page.request.get('/api/projects/' + projectId + '/application')
+  ).json();
+  const initialDocument = initial.definition.documents[0];
   // 原典の表示順（SortKey昇順）へ投影され、物理順（1,2,3,4）ではない。
   await expect(summaryNames(page)).toHaveText(['先頭', '中間', '挿入', '最後']);
   await expect(orderButton(page, '1', 'up')).toBeDisabled();
@@ -153,7 +158,12 @@ test('imported design model: shows SortKey order without applying a database and
     ),
   ).toEqual({ '1': '90', '2': '80', '3': '70', '4': '60' });
   // 主キー・参照・相手テーブルの属性も移動の前後で変わらない。
-  expect(savedTable.keys).toEqual([{ type: 'PK', fields: ['1'] }]);
+  // ID のない TableKey は M17 の原典ノード識別子で同じキーを指す。
+  const source = JSON.parse(initialDocument.sourceTree) as XmlNode;
+  const sourceKey = source.children
+    .find((node) => node.name === 'Table' && node.attributes.ID === '10')!
+    .children.find((node) => node.name === 'TableKey')!;
+  expect(savedTable.keys).toEqual([{ type: 'PK', fields: ['1'], sourceNodeId: sourceKey.id }]);
   expect(savedTable.references[0]).toMatchObject({
     target: '20',
     fields: ['10.1'],
@@ -162,6 +172,7 @@ test('imported design model: shows SortKey order without applying a database and
   const savedOther = savedDocument.tables.find((table: { id: string }) => table.id === '20');
   expect(savedOther.fields[0].attributes).toMatchObject({ SortKey: '0010', Order: '50' });
   // 原本ツリー（元ソース相当）も保持される。
+  expect(savedDocument.sourceTree).toBe(initialDocument.sourceTree);
   expect(savedDocument.sourceTree).toContain('"FutureHint":"残す"');
   expect(savedDocument.sourceTree).toContain('"SortKey":"0050"');
   expect(errors).toEqual([]);
